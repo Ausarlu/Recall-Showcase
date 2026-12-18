@@ -1,0 +1,76 @@
+.learning-card .lesson {
+  margin: 16px 0;
+  border: 1px solid #c4d7cd;
+  border-radius: 12px;
+  background: white;
+  overflow-wrap: anywhere;
+}
+.lesson summary {
+  padding: 12px 16px;
+  color: #194c3c;
+  background: #eff6f1;
+  border-radius: 11px;
+  cursor: pointer;
+  font-weight: 650;
+}
+.lesson summary small {
+  font-weight: 400;
+  margin-left: 12px;
+  color: #456759;
+}
+.lesson-body {
+  padding: 8px 20px 16px;
+  line-height: 1.75;
+}
+.lesson-body label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 14px;
+}
+.lesson-body input {
+  width: auto;
+  margin: 0;
+}
+.lesson-body section {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 305px), 1fr));
+  gap: 14px 22px;
+}
+.lesson-body h3 {
+  grid-column: 1/-1;
+  margin: 10px 0 0;
+  border-bottom: 1px solid #d2e1d7;
+  font: italic bold 19px Georgia;
+  color: #26604c;
+  padding-bottom: 6px;
+}
+.scene strong {
+  display: block;
+  color: #22513e;
+  font: 600 18px/1.4 Georgia;
+  margin-top: 3px;
+}
+.lesson-body p {
+  margin: 6px 0;
+}
+.scene blockquote {
+  background: #f4f6f2;
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid #739887;
+  font: 18px/1.45 Georgia;
+}
+.lesson-tip {
+  margin: 14px 0 8px;
+  background: #faf4e6;
+  color: #604f30;
+  padding: 10px 14px;
+  border-radius: 8px;
+}
+.lesson-body small {
+  display: block;
+  margin-top: 10px;
+  color: #54685b;
+}

@@ -1932,3 +1932,124 @@ main .notice[role="status"] {
     clear: both;
   }
 }
+
+/* Keep the parent session visible behind a compact, independently scrolling dialog. */
+button.assoc-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #24563f;
+  background: #eff6ef;
+  border: 1px solid #92b39d;
+  min-height: 40px;
+  white-space: nowrap;
+}
+button.assoc-trigger:hover,
+.association .assoc-learn:hover {
+  background: #deeddf;
+}
+dialog.association {
+  width: min(690px, 94vw);
+  max-width: 94vw;
+}
+.association .editor-dialog-body {
+  padding-top: 4px;
+  padding-bottom: 20px;
+}
+.association .editor-dialog-body > label {
+  display: grid;
+  gap: 9px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.association .editor-dialog-body > label input {
+  font-size: 17px;
+  font-weight: 400;
+  min-height: 48px;
+  width: 100%;
+}
+.association .editor-dialog-footer {
+  background: #f8faf6;
+  gap: 12px;
+}
+.assoc-error {
+  color: #914a27;
+  flex: 1 1 240px;
+  font-size: 14px;
+}
+.assoc-matches {
+  max-height: 34dvh;
+  overflow-y: auto;
+  padding: 0 6px;
+  margin: 0 -6px;
+}
+.assoc-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid #dce5dd;
+}
+.assoc-row strong {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+  font-size: 21px;
+  color: #213e36;
+}
+.assoc-row button {
+  min-height: 40px;
+  padding: 7px 16px;
+}
+.assoc-learn {
+  background: #eff6ef;
+  border-color: #92b39d;
+}
+.assoc-prompt {
+  text-align: center;
+  padding: 14px 0 24px;
+  color: #213e36;
+}
+.assoc-prompt .word-display {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.assoc-prompt .word-spelling {
+  font-size: clamp(32px, 5vw, 48px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  max-width: 100%;
+}
+.assoc-prompt .word-ipa {
+  font-size: 22px;
+  max-width: 100%;
+}
+.assoc-result {
+  border-top: 1px solid #dce5dd;
+}
+.assoc-result [role="status"] {
+  color: #316549;
+  font-size: 14px;
+  font-weight: 600;
+}
+.assoc-result strong {
+  font-size: 19px;
+}
+.association .action-disclosure {
+  margin-top: 12px;
+}
+@media (max-width: 540px) {
+  .assoc-row strong {
+    flex-basis: 100%;
+  }
+  .assoc-row button {
+    flex: 1;
+  }
+  .association .row button {
+    flex-grow: 1;
+  }
+}

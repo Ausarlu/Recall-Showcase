@@ -4,7 +4,11 @@ import { PartOfSpeech } from "./PartOfSpeech";
 
 export function ManualWord({
   refresh,
+  initialWord = "",
+  onAdded,
 }: {
+  initialWord?: string;
+  onAdded?: (word: string) => void;
   refresh: (options: Record<string, any>) => Promise<unknown>;
 }) {
   const nextSense = useRef(1);
@@ -44,8 +48,13 @@ export function ManualWord({
       });
       form.reset();
       setSenseIds([0]);
-      setSaved(`已加入 ${read("word")}。可在下方主动选词学习中搜索。`);
+      setSaved(
+        onAdded
+          ? "已加入词库，可在上方选词学习。"
+          : `已加入 ${read("word")}。可在下方主动选词学习中搜索。`,
+      );
       await refresh({ wordId: saved.id });
+      onAdded?.(read("word"));
     } catch (problem) {
       setError((problem as Error).message);
     } finally {
@@ -60,7 +69,12 @@ export function ManualWord({
         <fieldset className="form-grid manual-word-fields" disabled={saving}>
           <label className="full-field">
             单词（必填）
-            <input name="word" required maxLength={100} />
+            <input
+              defaultValue={initialWord}
+              name="word"
+              required
+              maxLength={100}
+            />
           </label>
           <label className="full-field">
             美式音标（选填）

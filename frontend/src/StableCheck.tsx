@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AssociationButton } from "./ActiveLearning";
 import { api } from "./api";
 
 type Card = { id: string; word: string };
@@ -109,6 +110,7 @@ export function StableCheck({
             if (!e.repeat) next();
           }}
         >
+          <AssociationButton blocked={words.slice(index).map((w) => w.id)} />
           {available < count && (
             <p>现有 {available} 个稳定掌握词，按实际数量抽查。</p>
           )}
@@ -122,6 +124,7 @@ export function StableCheck({
               </h2>
               <div className="row wrap">
                 <button
+                  data-assoc-return=""
                   ref={know}
                   className="primary"
                   disabled={busy}

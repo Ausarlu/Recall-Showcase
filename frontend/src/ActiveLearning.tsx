@@ -45,7 +45,7 @@ export function ActiveLearning({ close }: { close?: () => void }) {
       <summary>主动选词学习</summary>
       <p className="small muted">
         例如学过 demand 后搜索
-        command。先回忆一道题，再看学习卡片；有未完成会话时先继续原进度。
+        command。先回忆一道题，再看学习卡片；有未完成会话时在联想窗口中学习。
       </p>
       <label>
         搜索想学的英文词
@@ -95,5 +95,38 @@ export function ActiveLearning({ close }: { close?: () => void }) {
         </p>
       )}
     </details>
+  );
+}
+
+export const AssociationContext = createContext<
+  (blocked: string[], query?: string) => void
+>(() => {});
+export function AssociationButton({ blocked = [] }: { blocked?: string[] }) {
+  const open = useContext(AssociationContext);
+  return (
+    <button
+      type="button"
+      className="study-button assoc-trigger"
+      aria-haspopup="dialog"
+      onClick={() => open(blocked)}
+    >
+      <svg
+        aria-hidden="true"
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <circle cx="5" cy="12" r="2.5" />
+        <circle cx="19" cy="5" r="2.5" />
+        <circle cx="19" cy="19" r="2.5" />
+        <path d="M7.5 12H9C14 12 10 5 16.5 5M9 12C14 12 10 19 16.5 19" />
+      </svg>
+      联想学习
+    </button>
   );
 }

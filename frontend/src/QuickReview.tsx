@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { ReviewIpaControl, ReviewIpaWord, ReviewIpaInline } from "./ReviewIpa";
+import { AssociationButton } from "./ActiveLearning";
 import { CardViewer } from "./LearningCard";
 type Row = Record<string, any>;
 
@@ -120,6 +121,7 @@ export function QuickReview({
                 : "先回想，再判断会不会"}
           </h1>
         </div>
+        <AssociationButton />
       </div>
       {!ended &&
         (s.messages || []).map((message: string, i: number) => (
@@ -176,6 +178,7 @@ export function QuickReview({
               }}
             >
               <button
+                data-assoc-return=""
                 ref={know}
                 className="primary"
                 disabled={busy || !!pending}

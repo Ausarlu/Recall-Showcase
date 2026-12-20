@@ -2,7 +2,7 @@ import { Lesson } from "./Lesson";
 import React, { useRef, useState } from "react";
 import { api, display } from "./api";
 import { WordDisplay } from "./WordDisplay";
-import { ActiveLearning } from "./ActiveLearning";
+import { AssociationButton } from "./ActiveLearning";
 import { StableMark } from "./StableMark";
 import { MeaningEditor } from "./MeaningEditor";
 type Row = Record<string, any>;
@@ -291,6 +291,7 @@ function PersonalNote({ card, setCard }: Row) {
 
 export function CardViewer({
   card,
+  continueAssociation,
   wordState,
   ids,
   setCard,
@@ -423,7 +424,11 @@ export function CardViewer({
             重新学习
           </button>
           {relearnOn && <p role="status">已安排从 {relearnOn} 起优先学习。</p>}
-          <ActiveLearning close={close} />
+          {continueAssociation ? (
+            <button onClick={continueAssociation}>继续联想</button>
+          ) : (
+            <AssociationButton />
+          )}
           {wordState && <StableMark word={wordState} refresh={refresh} />}
           {wordState?.A?.level === 4 && (
             <p className="small muted">

@@ -27,8 +27,10 @@ import { mergeSession, mergeWords } from "./localState";
 import { QuickReview, beginQuickReview } from "./QuickReview";
 import { StableCheck } from "./StableCheck";
 import { StableMark } from "./StableMark";
+import { Association } from "./Association";
+import { AssociationButton, AssociationContext } from "./ActiveLearning";
 import { CardViewer } from "./LearningCard";
-import { groupHistory, historyDay } from "./historyGroups";
+import { groupHistory } from "./historyGroups";
 import { reviewAttention } from "./reviewAttention";
 import {
   ActiveLearning,
@@ -165,7 +167,7 @@ function App() {
     }
     const syncSession = options;
 
-    const b = await api("/bootstrap?compact=true");
+    const b = await api("/bootstrap?compact=true&home=true");
     setBoot(b);
     setBootReady(true);
     if (syncSession) setSession(b.active || null);
@@ -288,14 +290,52 @@ function App() {
       setPage("test");
     });
   const words: Row[] = boot.words || [];
+  const [association, setAssociation] = useState<Row | null>(null);
+  const openAssociation = (blocked: string[], query = "") =>
+    setAssociation({ blocked, query });
+  const [libraryError, setLibraryError] = useState("");
+  const [libraryRetry, retryLibrary] = useState(0);
+  useEffect(() => {
+    if (!boot.light || !(page === "library" || association)) return;
+    let cancelled = false;
+    setLibraryError("");
+    api("/library")
+      .then((rows) => {
+        if (!cancelled)
+          setBoot((old: Row) => ({ ...old, light: false, words: rows }));
+      })
+      .catch((e) => {
+        if (!cancelled) setLibraryError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [page, association, boot.light, libraryRetry, boot.words]);
+  const libraryWait = (
+    <div role="status">
+      {libraryError ? (
+        <>
+          {libraryError}{" "}
+          <button onClick={() => retryLibrary((x) => x + 1)}>
+            重新加载词库
+          </button>
+        </>
+      ) : (
+        "正在加载词库…"
+      )}
+    </div>
+  );
   const learnWord = async (id: string): Promise<boolean> => {
+    if (boot.active) {
+      openAssociation([], words.find((w) => w.id === id)?.word);
+      return true;
+    }
     const opened = await run(async () => {
       await draftFlush.current();
       const b = await refresh(true);
       if (b.active) {
-        setNotice("已保留当前进度。请先继续或结束本组，再主动学习指定词。");
-        setPage("test");
-        return false;
+        openAssociation([], words.find((w) => w.id === id)?.word);
+        return true;
       }
       const next = await api(`/words/${id}/learn`, {});
       await refresh({ sessionUpdate: next });
@@ -656,15 +696,19 @@ function App() {
                 我的词库{" "}
                 <span className="small muted">掌握度与未测分别记录</span>
               </h1>
-              <WordTable
-                view={libraryView}
-                setView={setLibraryView}
-                words={words}
-                today={today}
-                run={run}
-                refresh={refresh}
-                onNotice={setNotice}
-              />
+              {boot.light ? (
+                libraryWait
+              ) : (
+                <WordTable
+                  view={libraryView}
+                  setView={setLibraryView}
+                  words={words}
+                  today={today}
+                  run={run}
+                  refresh={refresh}
+                  onNotice={setNotice}
+                />
+              )}
             </section>
           )}
           {bootReady && page === "test" && (
@@ -710,11 +754,36 @@ function App() {
           </footer>
         </main>
       </div>
+      {association && (
+        <Association
+          words={words}
+          start={association}
+          loadingLibrary={boot.light ? libraryWait : null}
+          active={boot.active}
+          Modal={Modal}
+          close={() => {
+            setAssociation(null);
+            requestAnimationFrame(() => {
+              if (!document.querySelector("dialog[open]")) {
+                document
+                  .querySelector<HTMLElement>("[data-assoc-return]")
+                  ?.focus({ preventScroll: true });
+              }
+            });
+          }}
+          refresh={refresh}
+          run={run}
+          today={today}
+          saved={(next: Row) => setBoot((old: Row) => mergeSession(old, next))}
+        />
+      )}
     </PersonalIpaContext.Provider>
   );
   return (
     <ActiveLearningContext.Provider value={{ words, learn: learnWord }}>
-      {content}
+      <AssociationContext.Provider value={openAssociation}>
+        {content}
+      </AssociationContext.Provider>
     </ActiveLearningContext.Provider>
   );
 }
@@ -1274,7 +1343,8 @@ function Study({
     <>
       <h1 className="study-title">测试与学习</h1>
       <div className="study-entry-tools">
-        <ActiveLearning />
+        <AssociationButton />
+        {!s && <ActiveLearning />}
         <details className="secondary-details study-guide">
           <summary>学习规则与说明</summary>
           <p>记得牢就输入释义；不认识或记不牢，直接点“不会”。</p>
@@ -2325,6 +2395,7 @@ function Question({
           <label>
             请输入一个常用中文含义
             <textarea
+              data-assoc-return=""
               autoFocus
               rows={3}
               value={draft}
@@ -2910,28 +2981,70 @@ function History({ run, refresh, boot }: Row) {
     }
   };
   const updateWord = async (wordId: string) => {
-    const patch = await refresh({ wordId, includeHistory: true });
+    const patch = await refresh({ wordId });
     if (patch) {
-      const updated = new Map(patch.history.map((row: Row) => [row.id, row]));
-      setRows((old) => old.map((row) => (updated.get(row.id) as Row) || row));
       setPendingWord(null);
     } else setPendingWord(wordId);
   };
-  const load = async () => setRows(await api("/history"));
+  const [page, setPage] = useState(1),
+    [size, setSize] = useState(50);
+  const [meta, setMeta] = useState({ page: 1, pages: 1, total: 0, groups: 0 });
+  const [fetching, setFetching] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const filters = JSON.stringify([
+    date,
+    query,
+    dimension,
+    result,
+    status,
+    size,
+  ]);
+  const prior = useRef(filters);
   useEffect(() => {
-    void perform(load);
-  }, []);
-  const filtered = rows.filter(
-    (r) =>
-      (!query ||
-        String(r.word || r.snapshot?.word || "")
-          .toLowerCase()
-          .includes(query.toLowerCase())) &&
-      (!date || historyDay(r, timezone) === date) &&
-      (!dimension || r.dimension === dimension) &&
-      (!result || r.result === result) &&
-      (!status || r.session_status === status),
-  );
+    if (prior.current !== filters) {
+      prior.current = filters;
+      if (page !== 1) {
+        setPage(1);
+        return;
+      }
+    }
+    let cancelled = false;
+    setFetching(true);
+    setLoadError("");
+    const params = new URLSearchParams({
+      date,
+      query,
+      dimension,
+      result,
+      status,
+      page: String(page),
+      size: String(size),
+    });
+    const timer = setTimeout(
+      () => {
+        api("/history/page?" + params)
+          .then((r) => {
+            if (cancelled) return;
+            setRows(r.rows);
+            setMeta(r);
+            if (r.page !== page) setPage(r.page);
+          })
+          .catch((e) => {
+            if (!cancelled) setLoadError(e.message);
+          })
+          .finally(() => {
+            if (!cancelled) setFetching(false);
+          });
+      },
+      query ? 180 : 0,
+    );
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [filters, page, retry, boot.sessions]);
+  const filtered = rows;
   const grouped = groupHistory(filtered);
   const cardAllowed = new Set(
     (boot.words || []).filter((w: Row) => w.can_card).map((w: Row) => w.id),
@@ -3010,10 +3123,50 @@ function History({ run, refresh, boot }: Row) {
           CSV 仅供阅读分析，不含音频，不能代替完整备份。
         </p>
         <p role="status">
-          当前筛选：{grouped.length} 个词条 · {filtered.length} 条记录
+          当前筛选：{meta.groups} 个词条 · {meta.total} 条记录
         </p>
+        <div className="row wrap history-pages">
+          <label>
+            每页{" "}
+            <select
+              aria-label="历史每页词数"
+              value={size}
+              onChange={(e) => setSize(Number(e.target.value))}
+            >
+              {[20, 50, 100].map((n) => (
+                <option key={n} value={n}>
+                  {n} 词
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            disabled={fetching || meta.page <= 1}
+            onClick={() => setPage(meta.page - 1)}
+          >
+            上一页
+          </button>
+          <span>
+            {meta.page} / {meta.pages}
+          </span>
+          <button
+            disabled={fetching || meta.page >= meta.pages}
+            onClick={() => setPage(meta.page + 1)}
+          >
+            下一页
+          </button>
+          {fetching && <span role="status">正在读取…</span>}
+        </div>
+        {loadError && (
+          <p role="alert">
+            {loadError}{" "}
+            <button onClick={() => setRetry((n) => n + 1)}>重试读取</button>
+          </p>
+        )}
         {!filtered.length ? (
-          <div className="empty">没有符合条件的学习记录。</div>
+          fetching || loadError ? null : (
+            <div className="empty">没有符合条件的学习记录。</div>
+          )
         ) : (
           grouped.map((group) => (
             <article className="history-item" key={group.key}>
@@ -3366,6 +3519,13 @@ function Backup({ settings, run, refresh, notify, onRestore }: Row) {
           <a className="button primary" href="/api/backup" download>
             下载完整 ZIP 备份
           </a>
+          <a className="button" href="/api/backup?migration=true" download>
+            迁移备份（含单词详解）
+          </a>
+          <p className="small muted">
+            换机请选迁移备份，在新版 V1
+            中预览并核对详解数量。普通备份不主动打包本机独立详解文件。两种备份都含个人记录，请妥善保管。
+          </p>
           <BackupReminder settings={settings} />
         </section>
         <section className="panel backup-restore">
@@ -3402,6 +3562,13 @@ function Backup({ settings, run, refresh, notify, onRestore }: Row) {
             <>
               <h3>核对备份预览</h3>
               <p>备份时间：{preview.manifest.created_at}</p>
+              <p>
+                {preview.manifest.lesson_count
+                  ? "内含单词详解 " +
+                    preview.manifest.lesson_count +
+                    " 份，将随学习库一起恢复。"
+                  : "本备份未附详解。恢复后将使用本机独立详解文件（若有）。"}
+              </p>
               <div className="table-wrap">
                 <table>
                   <thead>

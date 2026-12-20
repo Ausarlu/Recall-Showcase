@@ -11,34 +11,37 @@ export async function api(
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
         };
-  const response = await fetch("/api" + path, options);
-  const text = await response.text();
+  return request(path, options);
+}
+
+export class RejectedRequest extends Error {}
+async function request(path: string, options: RequestInit) {
+  let response: Response;
   let result: any;
   try {
-    result = text ? JSON.parse(text) : {};
+    response = await fetch("/api" + path, options);
+    result = await response.json();
   } catch {
-    throw new Error("本地服务返回了无法读取的响应，请检查服务状态。");
-  }
-  if (!response.ok)
     throw new Error(
+      options.method
+        ? "未收到保存确认。请检查本机服务并核对记录后再试。"
+        : "无法读取数据，请检查本机服务是否已启动。",
+    );
+  }
+  if (!response.ok) {
+    const Failure = response.status >= 500 ? Error : RejectedRequest;
+    throw new Failure(
       typeof result.detail === "string"
         ? result.detail
-        : JSON.stringify(result.detail || result.error || result),
+        : "请求未完成，请核对输入并重试。",
     );
+  }
   return result;
 }
 export async function upload(path: string, file: File): Promise<any> {
   const body = new FormData();
   body.append("file", file);
-  const response = await fetch("/api" + path, { method: "POST", body });
-  const result = await response.json();
-  if (!response.ok)
-    throw new Error(
-      typeof result.detail === "string"
-        ? result.detail
-        : JSON.stringify(result.detail || result),
-    );
-  return result;
+  return request(path, { method: "POST", body });
 }
 export const display = (value: unknown): string =>
   value == null || value === ""

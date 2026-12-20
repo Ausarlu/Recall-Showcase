@@ -57,7 +57,7 @@ class Dashboard:
                 active = {s['id'] for s in store.all('session') if s['status'] in {'active', 'paused'}}
                 blocked = {q['word_id'] for q in questions if not q.get('graded') and q['session_id'] in active}
                 details = {'words': words, 'entries': entries, 'states': states, 'rows': rows,
-                           'allowed': graded - blocked, 'day': day}
+                           'allowed': (graded | marked) - blocked, 'day': day}
                 value = {'today': today, 'total': total, 'tiers': [{'tier': n, **counts} for n, counts in tiers.items()],
                          'unassigned': unassigned, 'excluded_cards': excluded}
             finally:

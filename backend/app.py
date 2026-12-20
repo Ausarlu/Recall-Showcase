@@ -1,3 +1,5 @@
+from datetime import datetime
+from . import history_page, portable
 import io
 import json
 import secrets
@@ -23,6 +25,14 @@ def create_app(path, lessons=None):
     dashboard = Dashboard(store)
     pending_restores = {}
     lessons = {} if lessons is None else lessons
+
+    installed_lessons = lessons
+
+    def refresh_lessons():
+        nonlocal lessons
+        lessons = portable.read(store.db) or installed_lessons
+
+    refresh_lessons()
 
     def lesson_for(word):
         item = lessons.get(word['id'])
@@ -60,7 +70,8 @@ def create_app(path, lessons=None):
         return JSONResponse({'detail': '保存或读取失败，请保留当前页面并导出可恢复数据。'}, status_code=507)
 
     @app.get('/api/bootstrap')
-    def bootstrap(compact: bool = False):
+    def bootstrap(compact: bool = False, home: bool = False):
+        compact = compact or home
         with store.lock:
             questions = store.effective_questions() if compact else None
             sessions = store.session_summaries(questions) if compact else store.sessions()
@@ -68,8 +79,26 @@ def create_app(path, lessons=None):
             active = next((s for s in reversed(sessions) if s['status'] in {'active', 'paused'}), None)
             if compact and active:
                 active = store.with_word_projections(store.session(active['id']))
+            if home:
+                words = store.home_words(questions)
+                # Mirror reviewAttention: only the latest non-practice attempt per word matters.
+                latest = {}
+                for session in sessions:
+                    for q in session['questions']:
+                        if q['dimension'] != 'A' or q['kind'] == 'practice':
+                            continue
+                        wid = q['word_id']
+                        order = (datetime.fromisoformat(q.get('submitted_at') or q['created_at']).timestamp(),
+                                 q.get('event_order') or 0)
+                        if wid not in latest or order >= latest[wid][0]:
+                            latest[wid] = order, q
+                for session in sessions:
+                    session['questions'] = [q for q in session['questions']
+                                            if q.get('word_id') in latest and latest[q['word_id']][1] is q]
+            else:
+                words = store.word_list(questions=questions, catalog=catalog)
             return JSONResponse({'settings': store.settings(), 'has_course_catalog': bool(catalog),
-                    'words': store.word_list(questions=questions, catalog=catalog), 'sessions': sessions, 'active': active,
+                    'light': home, 'words': words, 'sessions': sessions, 'active': active,
                     'data_validation': '展示版仅包含自编示例，无预装音频。'})
 
     @app.get('/api/dashboard')
@@ -245,6 +274,28 @@ def create_app(path, lessons=None):
     def edit_note(id: str, body: dict):
         return store.edit_note(id, body['text'], body['expected_revision'])
 
+    @app.get('/api/words/{id}/associate')
+    def association_check(id: str):
+        with store.lock:
+            store.association_parent(id)
+            store.get('word', id)
+            state = store.state(id, 'A')
+            if (state.get('relearn_on') or '') > store.local_time()[:10]:
+                raise ValueError('该词已安排重新学习，请到计划日再学')
+            return {'ready': True}
+
+    @app.get('/api/association-receipt/{key}')
+    def association_receipt(key: str):
+        with store.lock:
+            row = store.db.execute("SELECT body FROM objects WHERE kind='session' AND id=?", (key,)).fetchone()
+            if not row or not json.loads(row[0]).get('association'):
+                return {'session': None}
+            return {'session': store.with_word_projections(store.session(key))}
+
+    @app.post('/api/words/{id}/associate')
+    def associate(id: str, body: dict):
+        return learning_update(store.associate, id, body)
+
     @app.post('/api/words/{id}/learn')
     def learn_word(id: str):
         return learning_update(store.start_word, id)
@@ -263,6 +314,17 @@ def create_app(path, lessons=None):
     def local_update(word_id: str, content_only: bool = False, include_history: bool = False):
         with store.lock:
             return store.local_update(word_id, content_only, include_history)
+
+    @app.get('/api/library')
+    def library():
+        with store.lock:
+            return JSONResponse(store.word_list())
+
+    @app.get('/api/history/page')
+    def history_slice(page: int = 1, size: int = 50, date: str = '', query: str = '',
+                      dimension: str = '', result: str = '', status: str = ''):
+        with store.lock:
+            return JSONResponse(history_page.read_page(store, page, size, date, query, dimension, result, status))
 
     @app.get('/api/history')
     def history():
@@ -294,11 +356,15 @@ def create_app(path, lessons=None):
             return store.undo(id)
 
     @app.get('/api/backup')
-    def backup():
-        data = store.backup()
+    def backup(migration: bool = False):
+        with store.lock:
+            if migration and not lessons:
+                raise ValueError('未找到可用的单词详解，仍可导出普通学习备份')
+            data = store.backup(lessons=lessons) if migration else store.backup()
+        name = 'vocabulary-migration.zip' if migration else 'vocabulary-backup.zip'
         with store.tx():
             store.put('setting', {'id': 'last_backup_at', 'value': store.local_time()})
-        return Response(data, media_type='application/zip', headers={'Content-Disposition': 'attachment; filename="vocabulary-backup.zip"'})
+        return Response(data, media_type='application/zip', headers={'Content-Disposition': f'attachment; filename="{name}"' })
 
     @app.post('/api/restore/preview')
     def restore_preview(file: UploadFile = File(...)):
@@ -320,6 +386,7 @@ def create_app(path, lessons=None):
             if data is None:
                 raise ValueError('恢复预览已失效，请重新选择备份')
             result = store.restore(data, body.get('confirmed') is True)
+            refresh_lessons()
             pending_restores.clear()
             return result
 
@@ -331,7 +398,10 @@ def create_app(path, lessons=None):
         path = store.path.parent / 'pre-restore' / name
         if not path.is_file():
             raise ValueError('恢复前快照不存在')
-        return store.restore(path.read_bytes(), body.get('confirmed') is True)
+        with store.lock:
+            result = store.restore(path.read_bytes(), body.get('confirmed') is True)
+            refresh_lessons()
+            return result
 
     dist = ROOT / 'frontend' / 'dist'
     if dist.exists():

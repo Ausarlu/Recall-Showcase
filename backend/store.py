@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from .rules import ANSWER_VERSION, RULE_VERSION, INITIAL_VERSION, DEFAULT_INTERVALS, VALID_RESULTS, State, apply, next_layer, replay, score_a
 from .meanings import POSITIONS, validate_meanings, with_meanings
 from .curriculum import CATALOG_KEY, HEADWORD, headword, read_catalog, spelling_key
-from . import study_days, manual_stable, quick_review
+from . import study_days, manual_stable, quick_review, portable
 
 _UNSET = object()
 
@@ -534,6 +534,39 @@ class Store:
                               'event_order': self._next_order()})
         return due
 
+    def home_words(self, questions):
+        # Only a spelling index and actual state for the start screen. Full library on demand.
+        states = self.states(questions=questions)
+        overrides = {}
+        for edit in sorted(self.all('ipa_edit'), key=lambda e: e['event_order']):
+            overrides[edit['word_id']] = edit['value']
+        graded = {q['word_id'] for q in questions if q.get('graded')}
+        graded.update(m['word_id'] for m in manual_stable.active_marks(self.all('mastery_mark')))
+        active = self.active_session_ids()
+        graded.difference_update(q['word_id'] for q in questions if not q.get('graded') and q['session_id'] in active)
+        rows = []
+        for wid, word, ipa, source, goal in self.db.execute("""
+                SELECT id,json_extract(body,'$.word'),json_extract(body,'$.ipa'),
+                json_extract(body,'$.source'),json_extract(body,'$.goal')
+                FROM objects WHERE rowid IN (SELECT rowid FROM objects WHERE kind='word') ORDER BY rowid"""):
+            row = dict(id=wid, word=word, ipa=ipa, source=source, goal=goal)
+            if wid in graded:
+                row['can_card'] = True
+            for dim in ('A','B'):
+                state = states.get(wid + ':' + dim)
+                if state:
+                    row[dim] = state
+            if wid in overrides:
+                row['personal_ipa'] = overrides[wid]
+            rows.append(row)
+        index = {w['id']: w for w in rows}
+        marks = {}
+        for m in sorted(self.all('mastery_mark'), key=lambda e: e['event_order']):
+            marks.setdefault(m['word_id'], []).append(m)
+        for wid, events in marks.items():
+            index[wid]['stable_mark'] = manual_stable.status(events)
+        return rows
+
     def word_list(self, word_id=None, states=None, word_ids=None, *, questions=None, catalog=None):
         scope = {word_id} if word_id is not None else word_ids
         if questions is None:
@@ -564,7 +597,8 @@ class Store:
                 learned.add(q['word_id'])
                 if q['kind'] != 'practice':
                     tested.add(q['word_id'])
-        eligible = graded - blocked
+        marked = {m['word_id'] for m in manual_stable.active_marks(self.all('mastery_mark'))}
+        eligible = (graded | marked) - blocked
         supplements = {}
         for event in self.all('meaning_edit'):
             wid = event['word_id']
@@ -605,16 +639,22 @@ class Store:
 
     def card_allowed(self, word_id):
         questions = self.related('question', 'word_id', {word_id})
-        if not any(q['word_id'] == word_id and q.get('graded') for q in questions):
+        if (not any(q.get('graded') for q in questions)
+                and not any(m['word_id'] == word_id for m in manual_stable.active_marks(self.all('mastery_mark')))):
             return False
         active = self.active_session_ids()
         return not any(q['word_id'] == word_id and not q.get('graded') and q.get('session_id') in active for q in questions)
 
     def card(self, word_id):
-        if not self.card_allowed(word_id):
-            raise ValueError('请先完成本组计划内测试并批改，再打开学习卡片，避免提前泄题')
-        word = self.get('word', word_id)
         with self.tx():
+            if not self.card_allowed(word_id):
+                raise ValueError('请先完成本组计划内测试并批改，再打开学习卡片，避免提前泄题')
+            word = self.get('word', word_id)
+            for sid in self.active_session_ids():
+                parent = self.get('session', sid)
+                if (parent['dimension'] == 'A' and parent['kind'] == 'review'
+                        and word_id not in parent['drawn'] and word_id in parent['candidate_ids']):
+                    self.reserve_after_view(parent, word_id)
             self.put('exposure', {'id': uid(), 'word_id': word_id, 'at': self.local_time(), 'kind': 'card'})
         return {**with_meanings(word, self.meaning_history(word_id)['entries']),
                 'personal_note': self.personal_note(word_id)}
@@ -674,6 +714,76 @@ class Store:
             due = self.state(word_id, 'A')['due']
             kind = 'review' if due and due <= self.local_time()[:10] else 'baseline'
             return self.start('A', 1, 'instant', kind, {'word_ids': [word_id]})
+
+    def associate(self, word_id, body):
+        """Commit one complete A recall without ever publishing another active session."""
+        action = body.get('action')
+        answer = body.get('answer', '')
+        key = body.get('request_id')
+        if (action not in ('submit', 'unknown') or not isinstance(answer, str)
+                or len(answer) > 10000 or not isinstance(key, str)
+                or len(key) != 32 or any(c not in '0123456789abcdef' for c in key)):
+            raise ValueError('联想学习请求无效')
+        with self.tx():
+            previous = self.db.execute("SELECT body FROM objects WHERE kind='session' AND id=?", (key,)).fetchone()
+            if previous:
+                old = json.loads(previous[0])
+                if (not old.get('association') or old['drawn'] != [word_id]
+                        or old['status'] != 'ended'):
+                    raise ValueError('联想学习请求已变化，请重新选词')
+                saved = self.related('question', 'session_id', {key})[0]
+                if saved['draft'] != answer or (saved['result'] == 'unknown') != (action == 'unknown'):
+                    raise ValueError('本题已保存，请查看历史记录')
+                return self.session(key)
+
+            parent = self.association_parent(word_id)
+            word = self.get('word', word_id)
+            state = self.state(word_id, 'A')
+            now = self.local_time()
+            if (state.get('relearn_on') or '') > now[:10]:
+                raise ValueError('该词已安排重新学习，请到计划日再学')
+            if not word.get('meaning'):
+                raise ValueError('缺少中文释义')
+            due = state.get('due')
+            kind = 'review' if due and due <= now[:10] else 'baseline'
+            entries = self.meaning_history(word_id)['entries']
+            session = dict(id=key, dimension='A', mode='instant', kind=kind, status='active',
+                           requested=1, target=1, candidate_ids=[word_id], layer=2, queue=[],
+                           drawn=[], cursor=None, messages=[], created_at=now, read=[], revealed=False,
+                           rule_version=RULE_VERSION, initial_version=INITIAL_VERSION,
+                           answer_version=ANSWER_VERSION, selected_words=True, association=True,
+                           meaning_snapshot={word_id: entries} if entries else {})
+            q = self._draw(session)
+            q['draft'] = answer
+            self.put('question', q)
+            self.put('session', session)
+            ended = self.session(self._submit_locked(q['id'], action))
+            if ended['status'] != 'ended':
+                raise ValueError('联想题未能结算')
+            if parent:
+                self.reserve_after_view(parent, word_id)
+            return ended
+
+    def reserve_after_view(self, parent, word_id):
+        if len(parent['candidate_ids']) <= parent['target']:
+            raise ValueError('这个词将在本组出题，暂无替补。请完成本组后查看。')
+        parent['candidate_ids'].remove(word_id)
+        parent.get('meaning_snapshot', {}).pop(word_id, None)
+        self.put('session', parent)
+
+    def association_parent(self, word_id):
+        for sid in self.active_session_ids():
+            parent = self.get('session', sid)
+            if parent['dimension'] != 'A':
+                raise ValueError('当前组不支持联想学习')
+            if word_id in parent['drawn']:
+                if not self.card_allowed(word_id):
+                    raise ValueError('该词在本组尚未批改，请在批改后查看')
+            elif word_id in parent['candidate_ids']:
+                if len(parent['candidate_ids']) <= parent['target']:
+                    raise ValueError('该词已排在本组后面，没有可替补的词，请在本组完成后查看')
+                return parent
+        return None
 
     def ipa_history(self, word_id):
         word = self.get('word', word_id)
@@ -1093,77 +1203,81 @@ class Store:
         if action not in {'submit', 'unknown', 'later', 'skip', 'know'}:
             raise ValueError('无效操作')
         with self.tx():
-            q = self.get('question', qid)
-            s = self.get('session', q['session_id'])
-            is_self = q.get('assessment') == quick_review.ASSESSMENT
-            if (is_self and action not in {'know', 'unknown'}) or (not is_self and action == 'know'):
-                raise ValueError('该题不支持此快速复习操作')
-            if q['status'] == 'submitted' and is_self and q.get('self_choice') != action:
-                raise ValueError('该选择已保存，请在本轮结束后调整，或先同步进度')
-            if q['status'] == 'submitted':
-                return self.session(s['id'])  # idempotent
-            if s['status'] != 'active' or s['cursor'] != qid:
-                raise ValueError('请先恢复会话并处理当前题')
-            if action == 'later':
-                q['status'] = 'later'
-                s['queue'] = [id for id in s['queue'] if id != qid] + [qid]
-                self.put('question', q)
-                self._advance(s, excluding=qid)
-                s['queue'] = [id for id in s['queue'] if id != qid] + [qid]
-            else:
-                if q['dimension'] == 'A':
-                    if not is_self and action == 'submit' and (not q['draft'].strip() or (q.get('rule_version', 1) == 1 and q['confidence'] not in {'certain', 'vague', 'guess'})):
-                        raise ValueError('请填写中文含义并选择确信度，或选择不会' if q.get('rule_version', 1) == 1
-                                         else '请填写中文含义，或选择不会')
-                    if q.get('rule_version', 1) == 2:
-                        q['confidence'] = ''  # V2 carries no confidence evidence, including stale clients.
-                    if is_self:
-                        q['self_choice'] = action
-                        result = 'correct' if action == 'know' else 'unknown'
-                    else:
-                        result = score_a(q['draft'], q['snapshot'].get('answers', []), q.get('answer_version', 1)) if action == 'submit' else 'unknown'
-                    if action == 'skip':
-                        result = 'unanswered'
+            sid = self._submit_locked(qid, action)
+        return self.session(sid)
+
+    def _submit_locked(self, qid, action):
+        q = self.get('question', qid)
+        s = self.get('session', q['session_id'])
+        is_self = q.get('assessment') == quick_review.ASSESSMENT
+        if (is_self and action not in {'know', 'unknown'}) or (not is_self and action == 'know'):
+            raise ValueError('该题不支持此快速复习操作')
+        if q['status'] == 'submitted' and is_self and q.get('self_choice') != action:
+            raise ValueError('该选择已保存，请在本轮结束后调整，或先同步进度')
+        if q['status'] == 'submitted':
+            return s['id']  # idempotent
+        if s['status'] != 'active' or s['cursor'] != qid:
+            raise ValueError('请先恢复会话并处理当前题')
+        if action == 'later':
+            q['status'] = 'later'
+            s['queue'] = [id for id in s['queue'] if id != qid] + [qid]
+            self.put('question', q)
+            self._advance(s, excluding=qid)
+            s['queue'] = [id for id in s['queue'] if id != qid] + [qid]
+        else:
+            if q['dimension'] == 'A':
+                if not is_self and action == 'submit' and (not q['draft'].strip() or (q.get('rule_version', 1) == 1 and q['confidence'] not in {'certain', 'vague', 'guess'})):
+                    raise ValueError('请填写中文含义并选择确信度，或选择不会' if q.get('rule_version', 1) == 1
+                                     else '请填写中文含义，或选择不会')
+                if q.get('rule_version', 1) == 2:
+                    q['confidence'] = ''  # V2 carries no confidence evidence, including stale clients.
+                if is_self:
+                    q['self_choice'] = action
+                    result = 'correct' if action == 'know' else 'unknown'
                 else:
-                    if q['audio_failed'] or not q['audio_ok']:
-                        result = 'unmeasurable'
-                    elif action == 'skip':
-                        result = 'unmeasurable'
-                    elif action == 'unknown':
-                        result = 'unknown'
-                    elif q['selection'] not in q['options']:
-                        raise ValueError('请选择一个选项')
-                    else:
-                        result = 'correct' if q['selection'] == q['snapshot']['word'] else 'wrong'
-                q.update(status='submitted', result=result, submitted_at=self.local_time())
-                q['event_order'] = self._next_order()
-                q['day'] = q['submitted_at'][:10]
-                q['intervals'] = list(self.settings()['intervals'])
-                q['timezone'] = self.settings()['timezone']
-                if s['dimension'] == 'A' and s['kind'] == 'baseline' and q['kind'] != 'practice':
-                    s['layer'] = next_layer(s['layer'], result, q.get('confidence'), q.get('rule_version', 1))
-                if s['mode'] == 'instant':
-                    self._mark_graded(q)
-                    self.put('exposure', {'id': uid(), 'word_id': q['word_id'], 'at': self.local_time(), 'kind': 'reveal'})
-                self.put('question', q)
-                s['queue'] = [id for id in s['queue'] if id != qid]
-                self._advance(s)
+                    result = score_a(q['draft'], q['snapshot'].get('answers', []), q.get('answer_version', 1)) if action == 'submit' else 'unknown'
+                if action == 'skip':
+                    result = 'unanswered'
+            else:
+                if q['audio_failed'] or not q['audio_ok']:
+                    result = 'unmeasurable'
+                elif action == 'skip':
+                    result = 'unmeasurable'
+                elif action == 'unknown':
+                    result = 'unknown'
+                elif q['selection'] not in q['options']:
+                    raise ValueError('请选择一个选项')
+                else:
+                    result = 'correct' if q['selection'] == q['snapshot']['word'] else 'wrong'
+            q.update(status='submitted', result=result, submitted_at=self.local_time())
+            q['event_order'] = self._next_order()
+            q['day'] = q['submitted_at'][:10]
+            q['intervals'] = list(self.settings()['intervals'])
+            q['timezone'] = self.settings()['timezone']
+            if s['dimension'] == 'A' and s['kind'] == 'baseline' and q['kind'] != 'practice':
+                s['layer'] = next_layer(s['layer'], result, q.get('confidence'), q.get('rule_version', 1))
+            if s['mode'] == 'instant':
+                self._mark_graded(q)
+                self.put('exposure', {'id': uid(), 'word_id': q['word_id'], 'at': self.local_time(), 'kind': 'reveal'})
+            self.put('question', q)
+            s['queue'] = [id for id in s['queue'] if id != qid]
+            self._advance(s)
+        self.put('session', s)
+        if is_self and not s['queue']:
+            # Commit the last choice, group grading and reveal atomically.
+            for item in self.all('question'):
+                if item['session_id'] == s['id'] and not item.get('graded'):
+                    self._mark_graded(item)
+                    self.put('question', item)
+                    self.put('exposure', {'id': uid(), 'word_id': item['word_id'], 'at': self.local_time(), 'kind': 'reveal'})
+            s.update(status='ended', ended_at=self.local_time(), revealed=True)
             self.put('session', s)
-            if is_self and not s['queue']:
-                # Commit the last choice, group grading and reveal atomically.
-                for item in self.all('question'):
-                    if item['session_id'] == s['id'] and not item.get('graded'):
-                        self._mark_graded(item)
-                        self.put('question', item)
-                        self.put('exposure', {'id': uid(), 'word_id': item['word_id'], 'at': self.local_time(), 'kind': 'reveal'})
-                s.update(status='ended', ended_at=self.local_time(), revealed=True)
-                self.put('session', s)
-            if s.get('selected_words') and not s['queue'] and s['mode'] == 'instant':
-                s['status'] = 'ended'
-                s['ended_at'] = self.local_time()
-                s['revealed'] = True
-                self.put('session', s)
-        return self.session(s['id'])
+        if s.get('selected_words') and not s['queue'] and s['mode'] == 'instant':
+            s['status'] = 'ended'
+            s['ended_at'] = self.local_time()
+            s['revealed'] = True
+            self.put('session', s)
+        return s['id']
 
     def _advance(self, s, excluding=None):
         if len(s['drawn']) < s['target']:
@@ -1293,11 +1407,21 @@ class Store:
             raise ValueError('请先撤销该题最新一次纠正')
         return self.correction(c['question_id'], c['previous'], '撤销本次纠正', True, undo_of=cid)
 
-    def history(self, word_ids=None):
+    def session_statuses(self):
+        return dict(self.db.execute("SELECT id,json_extract(body,'$.status') FROM objects WHERE kind='session'"))
+
+    def history(self, word_ids=None, *, questions=None, statuses=None, include_ids=None):
+        if questions is None:
+            questions = self.effective_questions(word_ids=word_ids)
+        if statuses is None:
+            statuses = self.session_statuses()
         corrections = self.all('correction')
+        changes = {}
+        for c in corrections:
+            changes.setdefault(c['question_id'], []).append(c)
         states = {}  # chronological before/after snapshots, not just current state
         output = []
-        timeline = [(q.get('submitted_at', q['created_at']), q.get('event_order', q['sequence']), 'question', q) for q in self.effective_questions(word_ids=word_ids)]
+        timeline = [(q.get('submitted_at', q['created_at']), q.get('event_order', q['sequence']), 'question', q) for q in questions if word_ids is None or q['word_id'] in word_ids]
         timeline += [(p['at'], p.get('event_order', 0), 'plan', p) for p in self.all('plan') if word_ids is None or p['word_id'] in word_ids]
         timeline += [(mark['at'], mark['event_order'], 'stable_mark', mark)
                      for mark in manual_stable.active_marks(self.all('mastery_mark'))
@@ -1314,12 +1438,14 @@ class Store:
                               'audio_failed': q.get('audio_failed'), 'day': q['day'], 'intervals': q['intervals'],
                               'rule_version': q.get('rule_version', 1),
                               'initial_version': q.get('initial_version', 0)}, q['dimension'])
+            if include_ids is not None and q['id'] not in include_ids:
+                continue
             output.append({**self._public_q(q), 'word': q['snapshot']['word'] if q['graded'] or q['dimension'] == 'A' else '待批改听音题',
                            'word_id': q['word_id'] if q['graded'] or q['dimension'] == 'A' else None,
                            'state_before': before if q.get('graded') or q['dimension'] == 'A' else None,
                            'state_after': state.json() if q.get('graded') or q['dimension'] == 'A' else None,
-                           'corrections': [c for c in corrections if c['question_id'] == q['id']],
-                           'session_status': self.get('session', q['session_id'])['status']})
+                           'corrections': changes.get(q['id'], []),
+                           'session_status': statuses[q['session_id']]})
         return output
 
     def local_update(self, word_id, content_only=False, include_history=False):
@@ -1369,7 +1495,7 @@ class Store:
         result['audio'] = conn.execute('SELECT count(*) FROM media').fetchone()[0]
         return result
 
-    def backup(self):
+    def backup(self, lessons=None):
         with self.lock:
             # A WAL header inherited by an in-memory backup cannot be deserialized
             # independently. Use SQLite's disk backup then switch the snapshot to
@@ -1380,6 +1506,12 @@ class Store:
                 try:
                     self.db.backup(snapshot)
                     snapshot.execute('PRAGMA journal_mode=DELETE')
+                    if lessons is not None:
+                        portable.validate(lessons, {k: {'word': v} for k, v in snapshot.execute(
+                            "SELECT id,json_extract(body,'$.word') FROM objects WHERE kind='word'")})
+                        snapshot.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)', (portable.KEY, encoded(lessons)))
+                        snapshot.commit()
+                    embedded = portable.read(snapshot)
                     db_bytes = snapshot_path.read_bytes()
                     audio = [{'id': r[0], 'mime': r[1], 'bytes': len(r[2])} for r in snapshot.execute('SELECT id,mime,data FROM media ORDER BY id')]
                     snapshot.row_factory = sqlite3.Row
@@ -1392,6 +1524,8 @@ class Store:
                     snapshot.close()
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+                if embedded is not None:
+                    manifest['lesson_count'] = len(embedded)
                 z.writestr('manifest.json', encoded(manifest))
                 z.writestr('database.sqlite3', db_bytes)
             return buf.getvalue()
@@ -1420,6 +1554,10 @@ class Store:
                     if kind not in KINDS or value['id'] != id:
                         raise ValueError('数据对象结构无效')
                     objs.setdefault(kind, {})[id] = value
+                pack = portable.read(conn)
+                count = portable.validate(pack, objs.get('word', {})) if pack is not None else 0
+                if count != manifest.get('lesson_count', 0):
+                    raise ValueError('备份详解数量不一致')
                 read_catalog(conn, objs.get('word', {}))
                 quick_review.validate_sessions(objs)
                 manual_stable.validate_marks(list(objs.get('mastery_mark', {}).values()), objs.get('word', {}))

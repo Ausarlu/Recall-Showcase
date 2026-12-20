@@ -38,3 +38,9 @@ Open [127.0.0.1:8893](http://127.0.0.1:8893/). Stop with Ctrl+C. The server uses
 With the environment above active, run `python -m pytest -q test_demo.py` and `npm --prefix frontend test`. The integration test exercises a ten-question session, answer visibility and lesson access.
 
 See [NOTICE.md](NOTICE.md) for sample and dependency information.
+
+## Try a related word
+
+During a study session, select **联想学习** to find a related word. Try a separate recall, inspect the result, then return to the original question. The current draft stays in place. Opening a future review card requires a replacement so it cannot be scored immediately after you see the answer.
+
+History is filtered before grouping and pagination. The migration ZIP includes the original sample explanation for **borrow**. Use only synthetic data for this demonstration.

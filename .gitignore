@@ -18,3 +18,4 @@
 !/frontend/src/*.css
 !/frontend/tests/
 !/frontend/tests/*.test.mjs
+!/test_association.py

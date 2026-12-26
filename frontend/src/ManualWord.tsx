@@ -5,9 +5,13 @@ import { PartOfSpeech } from "./PartOfSpeech";
 export function ManualWord({
   refresh,
   initialWord = "",
+  initialExample = "",
+  openByDefault = false,
   onAdded,
 }: {
   initialWord?: string;
+  initialExample?: string;
+  openByDefault?: boolean;
   onAdded?: (word: string) => void;
   refresh: (options: Record<string, any>) => Promise<unknown>;
 }) {
@@ -17,6 +21,32 @@ export function ManualWord({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
+  const [wordText, setWordText] = useState(initialWord);
+  const [ipaText, setIpaText] = useState("");
+  const [courseTier, setCourseTier] = useState(() =>
+    initialWord.trim().includes(" ") ? "5" : "",
+  );
+  const [lookingUpIpa, setLookingUpIpa] = useState(false);
+  const [ipaHint, setIpaHint] = useState("");
+  const lookupIpa = async () => {
+    const q = wordText.trim();
+    if (!q || lookingUpIpa) return;
+    setLookingUpIpa(true);
+    setIpaHint("");
+    try {
+      const res = await api(`/ipa/lookup?word=${encodeURIComponent(q)}`);
+      if (res.found && res.ipa) {
+        setIpaText(res.ipa);
+        setIpaHint("已自动填入欧陆美式音标");
+      } else {
+        setIpaHint("未查到对应词条美式音标（短语可留空）");
+      }
+    } catch {
+      setIpaHint("查询失败，可手动填写或留空");
+    } finally {
+      setLookingUpIpa(false);
+    }
+  };
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitLock.current) return;
@@ -36,6 +66,7 @@ export function ManualWord({
       const saved = await api("/words/manual", {
         word: read("word"),
         ipa: read("ipa"),
+        course_tier: read("course_tier") || undefined,
         note: read("note"),
         senses: senseIds.map((id) => ({
           pos: read(`pos-${id}`),
@@ -47,6 +78,10 @@ export function ManualWord({
         collocations: split(read("collocations")),
       });
       form.reset();
+      setWordText("");
+      setIpaText("");
+      setCourseTier("");
+      setIpaHint("");
       setSenseIds([0]);
       setSaved(
         onAdded
@@ -63,22 +98,63 @@ export function ManualWord({
     }
   };
   return (
-    <details className="secondary-details action-disclosure">
+    <details
+      className="secondary-details action-disclosure"
+      open={openByDefault || undefined}
+    >
       <summary>手动新增单词</summary>
       <form onSubmit={(event) => void submit(event)}>
         <fieldset className="form-grid manual-word-fields" disabled={saving}>
           <label className="full-field">
-            单词（必填）
+            单词或短语（必填）
             <input
-              defaultValue={initialWord}
               name="word"
               required
               maxLength={100}
+              value={wordText}
+              onChange={(e) => {
+                const next = e.target.value;
+                setWordText(next);
+                if (!courseTier && next.trim().includes(" "))
+                  setCourseTier("5");
+              }}
             />
           </label>
-          <label className="full-field">
+          <label>
+            归入课程层级（选填）
+            <select
+              name="course_tier"
+              value={courseTier}
+              onChange={(e) => setCourseTier(e.target.value)}
+            >
+              <option value="">暂不分层</option>
+              <option value="1">L1 高频日常基础</option>
+              <option value="2">L2 综合中级</option>
+              <option value="3">L3 高级与 C1 相关</option>
+              <option value="4">L4 商务与实用专题</option>
+              <option value="5">P · 短语与表达</option>
+            </select>
+          </label>
+          <label>
             美式音标（选填）
-            <input name="ipa" maxLength={100} placeholder="例如 /sɔlv/" />
+            <div className="row">
+              <input
+                name="ipa"
+                maxLength={100}
+                placeholder="例如 /sɔlv/"
+                value={ipaText}
+                onChange={(e) => setIpaText(e.target.value)}
+              />
+              <button
+                type="button"
+                className="study-button"
+                disabled={!wordText.trim() || lookingUpIpa}
+                onClick={() => void lookupIpa()}
+              >
+                {lookingUpIpa ? "查询中…" : "自动填美音"}
+              </button>
+            </div>
+            {ipaHint && <small className="muted">{ipaHint}</small>}
           </label>
           {senseIds.map((id, index) => (
             <fieldset key={id} className="full-field manual-sense">
@@ -95,11 +171,19 @@ export function ManualWord({
                 可接受中文答案（选填，用分号分隔）
                 <input name={`answers-${id}`} />
               </label>
-              <details className="manual-optional-fields">
+              <details
+                className="manual-optional-fields"
+                open={index === 0 && Boolean(initialExample) ? true : undefined}
+              >
                 <summary>例句与译文（选填）</summary>
                 <label>
                   英文例句（选填）
-                  <textarea name={`example-${id}`} rows={3} maxLength={2000} />
+                  <textarea
+                    name={`example-${id}`}
+                    rows={3}
+                    maxLength={2000}
+                    defaultValue={index === 0 ? initialExample : ""}
+                  />
                 </label>
                 <label>
                   例句译文（选填）

@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from .rules import ANSWER_VERSION, RULE_VERSION, INITIAL_VERSION, DEFAULT_INTERVALS, VALID_RESULTS, State, apply, next_layer, replay, score_a
 from .meanings import POSITIONS, validate_meanings, with_meanings
-from .curriculum import CATALOG_KEY, HEADWORD, headword, read_catalog, spelling_key
+from .curriculum import CATALOG_KEY, HEADWORD, assignment, headword, read_catalog, spelling_key, validate_catalog
 from . import study_days, manual_stable, quick_review, portable
 
 _UNSET = object()
@@ -35,8 +35,8 @@ FIELDS = ['id', 'word', 'meaning', 'answers', 'layers', 'pos', 'ipa', 'example',
 
 def study_tiers(value):
     if (not isinstance(value, list) or not value or
-            any(type(tier) is not int or tier not in (1, 2, 3, 4) for tier in value)):
-        raise ValueError('请至少选择一个有效的课程等级（L1–L4）')
+            any(type(tier) is not int or tier not in (1, 2, 3, 4, 5) for tier in value)):
+        raise ValueError('请至少选择一个有效的课程等级（L1–L4 / 短语）')
     return sorted(set(value))
 
 
@@ -313,6 +313,16 @@ class Store:
             row['ipa'] = validate_personal_ipa(row['ipa'])
         row['answers'] = fields['answers'] if senses else self._manual_expressions(fields.get('answers', []))
         row['collocations'] = self._manual_expressions(fields.get('collocations', []))
+        raw_tier = fields.get('course_tier')
+        course_tier = None
+        if raw_tier not in (None, ''):
+            if type(raw_tier) is int and raw_tier in (1, 2, 3, 4, 5):
+                course_tier = raw_tier
+            elif isinstance(raw_tier, str) and raw_tier.isdigit() and int(raw_tier) in (1, 2, 3, 4, 5):
+                course_tier = int(raw_tier)
+            else:
+                raise ValueError('无效的课程层级')
+            row['layers'] = [3 if course_tier >= 3 else course_tier]
         row.update(source='用户手动添加', content_review_status='user_entered')
         with self.tx():
             words = {word['id']: word for word in self.all('word')}
@@ -328,6 +338,22 @@ class Store:
             if len(senses) > 1:
                 preview['records'][0]['row']['manual_senses'] = senses
             word_id = self._write_import(preview)[row['word']]
+            if course_tier is not None and catalog['entries']:
+                words_after = {word['id']: word for word in self.all('word')}
+                tags = ['phrase', 'manual'] if course_tier == 5 else ['manual']
+                catalog['entries'][word_id] = assignment(
+                    row['word'],
+                    course_tier,
+                    tags,
+                    'rule_supported',
+                    '用户手动添加',
+                    'manual-user',
+                )
+                validate_catalog(catalog, words_after)
+                self.db.execute(
+                    'INSERT OR REPLACE INTO metadata VALUES (?,?)',
+                    (CATALOG_KEY, encoded(catalog)),
+                )
             if note:
                 self._save_note(word_id, note)
             return word_id

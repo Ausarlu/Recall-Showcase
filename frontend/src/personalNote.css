@@ -1,0 +1,146 @@
+.word-journal {
+  border-top: 1px solid #d9e3dd;
+  margin-top: 18px;
+  padding-top: 16px;
+  min-width: 0;
+}
+.word-journal .card-section-heading h3 {
+  margin: 0;
+}
+.journal-excerpt,
+.journal-copy {
+  overflow-wrap: anywhere;
+  line-height: 1.85;
+  color: #253f39;
+  margin: 14px 0 8px;
+  white-space: pre-wrap;
+}
+.journal-excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #526b62;
+}
+.journal-toggle {
+  color: #28644c;
+  background: none;
+  border: 0;
+  padding: 5px 0;
+  font-weight: 650;
+}
+.journal-toggle:hover {
+  text-decoration: underline;
+}
+dialog.journal-window {
+  width: min(820px, 95vw);
+  background: #fdfefc;
+  color: #253f39;
+}
+.journal-window .editor-dialog-body {
+  padding: 16px clamp(16px, 4vw, 42px);
+  scrollbar-gutter: stable;
+}
+.journal-window .modal-heading {
+  border-bottom: 1px solid #d9e3dd;
+}
+.journal-window .modal-heading h2 {
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.journal-window textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 28dvh;
+  height: 46dvh;
+  padding: 16px;
+  line-height: 1.75;
+}
+.journal-window .journal-copy {
+  font-size: 1.09rem;
+  max-width: 65ch;
+  margin: 0 auto 24px;
+}
+.journal-copy :is(h4, h5, h6) {
+  font-size: 1.15em;
+  color: #23583f;
+  line-height: 1.5;
+  margin: 1.2em 0 0.35em;
+}
+.journal-copy h4 {
+  font-size: 1.3em;
+}
+.journal-copy p {
+  margin: 0.6em 0;
+}
+.journal-copy > :first-child {
+  margin-top: 0;
+}
+.journal-copy :is(ul, ol) {
+  padding-left: 1.6em;
+  margin: 0.6em 0;
+}
+.journal-copy li::marker,
+.journal-copy strong {
+  color: #205b43;
+  font-weight: 700;
+}
+.journal-copy li + li {
+  margin-top: 0.35em;
+}
+.journal-copy blockquote {
+  margin: 1em 0;
+  border-left: 3px solid #79a390;
+  padding-left: 1em;
+}
+.journal-copy code {
+  background: #eaf2ea;
+  border-radius: 4px;
+  padding: 2px 5px;
+  font: inherit;
+  font-weight: 550;
+  color: #244f40;
+}
+.journal-copy pre {
+  white-space: pre-wrap;
+}
+.journal-hint {
+  margin: 0 0 12px;
+  color: #536b61;
+}
+.journal-count {
+  margin-right: auto;
+  color: #536b61;
+  font-variant-numeric: tabular-nums;
+}
+.journal-window [role="alert"] {
+  color: #913b24;
+}
+.journal-window .editor-dialog-footer {
+  gap: 8px;
+}
+@media (max-width: 540px) {
+  .journal-window button {
+    padding: 8px 10px;
+  }
+  .journal-count {
+    width: 100%;
+  }
+}
+.journal-typeset {
+  white-space: normal;
+}
+.journal-typeset p {
+  white-space: pre-line;
+}
+.journal-typeset > :first-child,
+.journal-typeset li > p:first-child {
+  margin-top: 0;
+}
+.journal-typeset li > p:last-child {
+  margin-bottom: 0;
+}
+.journal-typeset li > :is(ul, ol) {
+  margin-top: 0.25em;
+}

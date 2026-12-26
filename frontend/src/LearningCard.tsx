@@ -1,4 +1,6 @@
+import { PersonalNote } from "./PersonalNote";
 import { Lesson } from "./Lesson";
+import { PronounceButton, useReplayShortcut } from "./Pronounce";
 import React, { useRef, useState } from "react";
 import { api, display } from "./api";
 import { WordDisplay } from "./WordDisplay";
@@ -201,94 +203,6 @@ function CardIcon({
   );
 }
 
-function PersonalNote({ card, setCard }: Row) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const saveLock = useRef(false);
-  const note = card.personal_note;
-  return (
-    <section className="card-notes">
-      <div className="card-section-heading">
-        <h3>个人备注</h3>
-        {!editing && (
-          <button
-            className="card-action"
-            onClick={() => {
-              setDraft(note?.text || "");
-              setError("");
-              setEditing(true);
-            }}
-          >
-            编辑备注
-          </button>
-        )}
-      </div>
-      {editing ? (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (saveLock.current) return;
-            saveLock.current = true;
-            setBusy(true);
-            setError("");
-            void api(
-              `/words/${card.id}/note`,
-              {
-                text: draft,
-                expected_revision: note?.revision ?? null,
-              },
-              "PUT",
-            )
-              .then((saved) => {
-                setCard((current: Row | null) =>
-                  current?.id === card.id
-                    ? { ...current, personal_note: saved }
-                    : current,
-                );
-                setEditing(false);
-              })
-              .catch((e: Error) => setError(e.message))
-              .finally(() => {
-                saveLock.current = false;
-                setBusy(false);
-              });
-          }}
-        >
-          <textarea
-            aria-label="个人备注"
-            autoFocus
-            rows={4}
-            maxLength={5000}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <div className="row wrap">
-            <button className="primary" disabled={busy}>
-              保存备注
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setEditing(false)}
-            >
-              取消
-            </button>
-          </div>
-        </form>
-      ) : (
-        <>
-          <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            {note?.text || "暂无备注"}
-          </p>
-        </>
-      )}
-      {error && <p role="alert">{error}</p>}
-    </section>
-  );
-}
-
 export function CardViewer({
   card,
   continueAssociation,
@@ -373,13 +287,15 @@ export function CardViewer({
     document.addEventListener("keydown", arrow);
     return () => document.removeEventListener("keydown", arrow);
   });
+  useReplayShortcut(card?.word, !editing && !editingMeaning);
   return (
     <Modal
       title={
-        <>
+        <span className="pronounce-inline">
           <WordDisplay word={card.word} ipa={card.ipa} wordId={card.id} />
           {card.pos && <small className="card-pos">{card.pos}</small>}
-        </>
+          <PronounceButton text={card.word} label="美音" />
+        </span>
       }
       close={close}
       className="learning-card"
@@ -458,9 +374,12 @@ export function CardViewer({
                     {sense.meaning}
                   </p>
                   {sense.example && (
-                    <p className="card-example" lang="en">
-                      {sense.example}
-                    </p>
+                    <div className="pronounce-sentence-row">
+                      <p className="card-example" lang="en">
+                        {sense.example}
+                      </p>
+                      <PronounceButton text={sense.example} kind="sentence" />
+                    </div>
                   )}
                   {sense.example_zh && (
                     <p className="card-translation">{sense.example_zh}</p>
@@ -495,12 +414,17 @@ export function CardViewer({
                 (card.example || card.example_zh) && (
                   <>
                     <h3>例句</h3>
-                    <p
-                      className="card-example"
-                      lang={card.example ? "en" : undefined}
-                    >
-                      {card.example || "暂无例句"}
-                    </p>
+                    <div className="pronounce-sentence-row">
+                      <p
+                        className="card-example"
+                        lang={card.example ? "en" : undefined}
+                      >
+                        {card.example || "暂无例句"}
+                      </p>
+                      {card.example && (
+                        <PronounceButton text={card.example} kind="sentence" />
+                      )}
+                    </div>
                     {card.example_zh && (
                       <p className="card-translation">{card.example_zh}</p>
                     )}
@@ -528,7 +452,12 @@ export function CardViewer({
             translation={card.example_zh}
           />
         )}
-        <PersonalNote key={card.id} card={card} setCard={setCard} />
+        <PersonalNote
+          Modal={Modal}
+          key={card.id}
+          card={card}
+          setCard={setCard}
+        />
         <details className="secondary-details card-source">
           <summary>来源与其他信息</summary>
           <h3>可接受答案</h3>
@@ -537,7 +466,7 @@ export function CardViewer({
           <p>
             {card.confusables?.join("；") ||
               card.confusables_status ||
-              "非核心内容待补充"}
+              "暂无记录"}
           </p>
           <h3>来源</h3>
           <p>{card.source || "未提供"}</p>
@@ -561,7 +490,7 @@ export function CardViewer({
             />
           ) : (
             <p className="small muted">
-              A学习无需内置音频，可使用外部词典听发音；B模式暂缓。
+              当前版本未内置音频，可配合外部词典听发音。
             </p>
           )}
         </details>
@@ -576,9 +505,11 @@ export function CardViewer({
           上一张
         </button>
         <div className="card-progress">
-          <span aria-live="polite">
-            第 {index + 1} 张 / 共 {ids.length} 张{" "}
-            {ids.length > 1 && <small> · ← → 浏览</small>}
+          <span aria-live="polite" className="card-progress-text">
+            <span>
+              第 {index + 1} 张 / 共 {ids.length} 张
+            </span>
+            {ids.length > 1 && <small>← → 浏览</small>}
           </span>
           <progress
             aria-label="学习卡片进度"

@@ -1,7 +1,8 @@
-from datetime import datetime
-from . import history_page, portable
 import io
+from datetime import datetime
 import json
+import logging
+import os
 import secrets
 import threading
 import sqlite3
@@ -14,17 +15,28 @@ from fastapi.staticfiles import StaticFiles
 from .store import ROOT, Store
 from .rules import RULE_VERSION
 from .dashboard import Dashboard
+from . import history_page, portable, pronounce as pronounce_service, reading as reading_service
 
 
-def create_app(path, lessons=None):
+def create_app(path=None, demo_lessons=None):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry={
         'tracing': False, 'metrics': False, 'logs': False, 'operation_spans': False, 'auto_configure': False,
     })
-    store = Store(path)
+    store = Store(path or os.environ.get('VOCAB_DB', str(ROOT / 'data' / 'learning.sqlite3')))
     app.state.store = store
     dashboard = Dashboard(store)
     pending_restores = {}
-    lessons = {} if lessons is None else lessons
+    # Private release asset, independent of imports and user backups.
+    if demo_lessons is not None:
+        lessons = demo_lessons
+    else:
+        try:
+            lessons = json.loads((ROOT / 'data' / 'lessons' / 'v1.json').read_text(encoding='utf-8'))
+            if not isinstance(lessons, dict):
+                raise ValueError('Invalid lesson pack')
+        except (OSError, ValueError):
+            logging.getLogger(__name__).warning('未加载单词详解，原学习功能可继续使用')
+            lessons = {}
 
     installed_lessons = lessons
 
@@ -79,6 +91,7 @@ def create_app(path, lessons=None):
             active = next((s for s in reversed(sessions) if s['status'] in {'active', 'paused'}), None)
             if compact and active:
                 active = store.with_word_projections(store.session(active['id']))
+            report = ROOT / 'data-validation' / 'QUALITY_REPORT.md'
             if home:
                 words = store.home_words(questions)
                 # Mirror reviewAttention: only the latest non-practice attempt per word matters.
@@ -99,7 +112,7 @@ def create_app(path, lessons=None):
                 words = store.word_list(questions=questions, catalog=catalog)
             return JSONResponse({'settings': store.settings(), 'has_course_catalog': bool(catalog),
                     'light': home, 'words': words, 'sessions': sessions, 'active': active,
-                    'data_validation': '展示版仅包含自编示例，无预装音频。'})
+                    'data_validation': report.read_text() if report.exists() else '真实词库和音源仍在验证，不代表已验收。'})
 
     @app.get('/api/dashboard')
     def course_dashboard():
@@ -115,7 +128,7 @@ def create_app(path, lessons=None):
 
     @app.get('/api/health')
     def health():
-        return {'application': 'recall-showcase', 'schema': 1, 'rule_version': RULE_VERSION,
+        return {'application': 'english-vocabulary-v1', 'schema': 1, 'rule_version': RULE_VERSION,
                 'initial_version': 1}
 
     @app.put('/api/settings')
@@ -354,6 +367,165 @@ def create_app(path, lessons=None):
     def undo(id: str):
         with store.lock:
             return store.undo(id)
+
+    @app.get('/api/pronounce/status')
+    def pronounce_status():
+        return pronounce_service.status()
+
+    @app.get('/api/ipa/lookup')
+    def lookup_us_ipa(word: str = ''):
+        import re, urllib.parse, httpx
+        cleaned = ' '.join((word or '').strip().split())
+        if not cleaned or len(cleaned) > 100:
+            raise ValueError('请输入有效英文单词')
+        url = 'https://dict.youdao.com/jsonapi?q=' + urllib.parse.quote(cleaned)
+        try:
+            with httpx.Client(timeout=4.0, follow_redirects=True) as client:
+                resp = client.get(url, headers={'User-Agent': 'Mozilla/5.0'})
+            if resp.status_code != 200:
+                return {'word': cleaned, 'ipa': '', 'found': False}
+            data = resp.json()
+            ec_list = data.get('ec', {}).get('word', [])
+            ec = ec_list[0] if isinstance(ec_list, list) and ec_list else (ec_list if isinstance(ec_list, dict) else {})
+            phrase = (ec.get('return-phrase', {}).get('l', {}).get('i') or '').strip()
+            us_raw = (ec.get('usphone') or '').strip()
+            if phrase.casefold() != cleaned.casefold() or not us_raw:
+                return {'word': cleaned, 'ipa': '', 'found': False}
+            primary = re.split(r'[;；,，]', us_raw)[0].strip().strip('/[] ').replace("'", 'ˈ')
+            if not primary or any(c in primary for c in 'ɹɚɝɛɫ<>') or re.search(r'[\u4e00-\u9fff]', primary):
+                return {'word': cleaned, 'ipa': '', 'found': False}
+            return {'word': cleaned, 'ipa': f'/{primary}/', 'found': True}
+        except Exception:
+            return {'word': cleaned, 'ipa': '', 'found': False}
+
+    @app.get('/api/pronounce')
+    def pronounce_audio(text: str = '', kind: str = 'word', voice: str = '', speed: float | None = None):
+        try:
+            data, media_type, source = pronounce_service.pronounce(text, kind, voice=voice, speed=speed)
+        except ValueError as exc:
+            return JSONResponse({'detail': str(exc)}, status_code=400)
+        except RuntimeError as exc:
+            return JSONResponse({'detail': str(exc)}, status_code=503)
+        return Response(
+            data,
+            media_type=media_type,
+            headers={
+                'X-Pronounce-Source': source,
+                'Cache-Control': 'private, max-age=86400',
+            },
+        )
+
+    @app.get('/api/listening/playlist')
+    def listening_playlist(scope: str = 'recent', limit: int = 20):
+        if scope not in {'recent', 'weak', 'phrases', 'stable'}:
+            raise ValueError('无效的听力范围')
+        limit = max(1, min(50, int(limit)))
+        with store.lock:
+            words_map = {w['id']: w for w in store.all('word')}
+            entries = store.catalog_entries()
+            questions = store.effective_questions()
+            states = store.states(questions=questions)
+            graded_ids = {q['word_id'] for q in questions if q.get('graded')}
+            active_sids = {s['id'] for s in store.all('session') if s['status'] in {'active', 'paused'}}
+            blocked_ids = {q['word_id'] for q in questions if not q.get('graded') and q['session_id'] in active_sids}
+            allowed = graded_ids - blocked_ids
+
+            def card_examples(w):
+                out = []
+                seen_en = set()
+                if (w.get('example') or '').strip():
+                    en = w['example'].strip()
+                    seen_en.add(en.casefold())
+                    out.append({'en': en, 'zh': (w.get('example_zh') or '').strip(), 'source': '词卡例句'})
+                for ms in (w.get('manual_senses') or []):
+                    en = (ms.get('example') or '').strip()
+                    if en and en.casefold() not in seen_en:
+                        seen_en.add(en.casefold())
+                        out.append({'en': en, 'zh': (ms.get('example_zh') or '').strip(), 'source': '多义例句'})
+                lesson = lesson_for(w)
+                if lesson:
+                    for item in (lesson.get('items') or []):
+                        en = (item.get('en') or '').strip()
+                        if en and en.casefold() not in seen_en:
+                            seen_en.add(en.casefold())
+                            out.append({'en': en, 'zh': (item.get('zh') or '').strip(), 'source': '详解例句'})
+                        if len(out) >= 3:
+                            break
+                return out
+
+            ordered_ids = []
+            meta_tag = {}
+            if scope == 'recent':
+                # Sort graded questions newest first so recently studied/reviewed words come first
+                graded_qs = [q for q in questions if q.get('graded') and q.get('word_id') in words_map and q['word_id'] not in blocked_ids]
+                graded_qs.sort(key=lambda q: (q.get('submitted_at') or q.get('created_at') or '', q.get('event_order') or 0), reverse=True)
+                seen_w = set()
+                for q in graded_qs:
+                    wid = q['word_id']
+                    if wid in seen_w:
+                        continue
+                    seen_w.add(wid)
+                    ordered_ids.append(wid)
+                    day_str = (q.get('day') or (q.get('submitted_at') or '')[:10])
+                    res_label = '曾答错/不会' if q.get('effective') in {'wrong', 'unknown'} else '最近学过'
+                    meta_tag[wid] = f'{res_label} · {day_str}' if day_str else res_label
+            elif scope == 'weak':
+                err_counts = {}
+                for q in questions:
+                    if q.get('graded') and q.get('effective') in {'wrong', 'unknown'} and q.get('word_id') in words_map and q['word_id'] not in blocked_ids:
+                        wid = q['word_id']
+                        err_counts[wid] = err_counts.get(wid, 0) + 1
+                ordered_ids = sorted(err_counts.keys(), key=lambda wid: err_counts[wid], reverse=True)
+                for wid in ordered_ids:
+                    meta_tag[wid] = f'错/不会 {err_counts[wid]} 次'
+            elif scope == 'phrases':
+                ordered_ids = [wid for wid, e in entries.items() if e.get('tier') == 5 and wid in words_map and wid not in blocked_ids]
+                ordered_ids.sort(key=lambda wid: (0 if (states.get(wid + ':A', {}).get('level') or 0) > 0 else 1, words_map[wid]['word'].casefold()))
+                for wid in ordered_ids:
+                    meta_tag[wid] = 'P 轨短语与表达'
+            else:  # stable
+                ordered_ids = [wid for wid in words_map if states.get(wid + ':A', {}).get('level') == 4 and wid not in blocked_ids]
+                ordered_ids.sort(key=lambda wid: states.get(wid + ':A', {}).get('last_day') or '', reverse=True)
+                for wid in ordered_ids:
+                    meta_tag[wid] = 'A 稳定掌握'
+
+            items = []
+            for wid in ordered_ids:
+                w = words_map[wid]
+                exs = card_examples(w)
+                if not exs:
+                    continue
+                primary = exs[0]
+                items.append({
+                    'word_id': wid,
+                    'word': w['word'],
+                    'ipa': w.get('ipa') or '',
+                    'pos': w.get('pos') or '',
+                    'meaning': w.get('meaning') or '',
+                    'en': primary['en'],
+                    'zh': primary['zh'],
+                    'example_source': primary['source'],
+                    'extra_examples': exs[1:],
+                    'tag': meta_tag.get(wid, ''),
+                    'can_card': wid in allowed,
+                })
+                if len(items) >= limit:
+                    break
+            return {'scope': scope, 'total_available': len(ordered_ids), 'items': items}
+
+    @app.post('/api/reading/analyze')
+    def analyze_reading(body: dict):
+        raw_text = str(body.get('text') or '')
+        with store.lock:
+            words_map = {w['id']: w for w in store.all('word')}
+            entries = store.catalog_entries()
+            questions = store.effective_questions()
+            states = store.states(questions=questions)
+            graded_ids = {q['word_id'] for q in questions if q.get('graded')}
+            active_sids = {s['id'] for s in store.all('session') if s['status'] in {'active', 'paused'}}
+            blocked_ids = {q['word_id'] for q in questions if not q.get('graded') and q['session_id'] in active_sids}
+            allowed = graded_ids - blocked_ids
+            return reading_service.analyze_text(raw_text, words_map, entries, states, allowed)
 
     @app.get('/api/backup')
     def backup(migration: bool = False):

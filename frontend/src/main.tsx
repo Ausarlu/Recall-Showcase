@@ -30,7 +30,20 @@ import { StableMark } from "./StableMark";
 import { Association } from "./Association";
 import { AssociationButton, AssociationContext } from "./ActiveLearning";
 import { CardViewer } from "./LearningCard";
-import { groupHistory } from "./historyGroups";
+import { Dictation } from "./Dictation";
+import { Listening } from "./Listening";
+import { Reading } from "./Reading";
+import {
+  AudioMaskWord,
+  AutoSpeakControl,
+  HideSpellingControl,
+  PronounceButton,
+  useAutoSpeak,
+  useAutoSpeakEffect,
+  useHideSpelling,
+  useReplayShortcut,
+} from "./Pronounce";
+import { groupHistory, formatHistoryTime } from "./historyGroups";
 import { reviewAttention } from "./reviewAttention";
 import {
   ActiveLearning,
@@ -54,11 +67,13 @@ const confs = [
 const levels = ["未测", "未掌握", "不稳定", "基本掌握", "稳定掌握"];
 const sections = [
   ["home", "学习首页", "01"],
-  ["library", "我的词库", "02"],
-  ["history", "学习历史", "03"],
-  ["dashboard", "数据看板", "04"],
-  ["import", "词库导入", "05"],
-  ["backup", "备份与设置", "06"],
+  ["listening", "听力精练", "02"],
+  ["reading", "阅读捕词", "03"],
+  ["library", "我的词库", "04"],
+  ["history", "学习历史", "05"],
+  ["import", "词库导入", "06"],
+  ["dashboard", "数据看板", "07"],
+  ["backup", "备份与设置", "08"],
 ];
 
 function App() {
@@ -88,6 +103,7 @@ function App() {
   const [page, setPage] = useState("home"),
     [boot, setBoot] = useState<Row>({ words: [], sessions: [], settings: {} });
   const [bootReady, setBootReady] = useState(false);
+  const [dictationOpen, setDictationOpen] = useState(false);
   const [session, setSession] = useState<Row | null>(null),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
@@ -365,7 +381,7 @@ function App() {
           <div className="brand">
             <span className="brand-icon">Aa</span>
             <div>
-              Recall<span>VOCABULARY · DEMO</span>
+              英语词汇<span>LOCAL LEARNING · V1.0</span>
             </div>
           </div>
           <div className="aside-caption">我的学习空间</div>
@@ -389,7 +405,7 @@ function App() {
           </nav>
           <div className="local-badge">
             <span className="green-dot" />
-            临时演示 · 仅供试用<p>正常退出后清除临时学习库</p>
+            本机学习 · 请定期备份<p>无账号 · 核心流程离线</p>
           </div>
         </aside>
         <main>
@@ -400,9 +416,11 @@ function App() {
               <b className="tag">{SILENT_TEST ? "静音测试" : "本地模式"}</b>
             </span>
           </header>
-          <div className="ipa-preview-banner" role="note">
-            展示版 · 20 张自编示例卡 · 请勿导入个人数据。正常退出后清除临时学习库。
-          </div>
+          {IPA_PREVIEW && (
+            <div className="ipa-preview-banner" role="note">
+              隔离交互示例 · 仅合成数据 · 不连接正式 V1 学习库
+            </div>
+          )}
           {error && (
             <div role="alert" className="alert">
               {error}
@@ -581,6 +599,12 @@ function App() {
                 >
                   学新词／自选测试
                 </button>
+                <button
+                  disabled={loading || !words.length}
+                  onClick={() => setDictationOpen(true)}
+                >
+                  🎧 听音拼写（练英文）
+                </button>
               </div>
               {session?.status === "ended" &&
                 session.assessment !== "self_review" && (
@@ -674,8 +698,9 @@ function App() {
               <details className="panel secondary-details">
                 <summary>版本范围、数据来源与历史说明</summary>
                 <p className="small muted">
-                  B听音辨词及内置音频暂缓，历史与结构保留。B历史稳定掌握：
-                  {words.filter((w) => w.B?.level === 4).length}词。
+                  当前聚焦 A 模式看词识义；历史 B
+                  模式记录已完整保留（B历史稳定掌握：
+                  {words.filter((w) => w.B?.level === 4).length}词）。
                 </p>
                 <h3>数据与音源验证</h3>
                 <p className="small muted">
@@ -748,6 +773,18 @@ function App() {
               onSelect={openDashboardWords}
             />
           )}
+          {bootReady && page === "listening" && (
+            <Listening
+              words={words}
+              run={run}
+              refresh={refresh}
+              Modal={Modal}
+              onOpenDictation={() => setDictationOpen(true)}
+            />
+          )}
+          {bootReady && page === "reading" && (
+            <Reading words={words} run={run} refresh={refresh} Modal={Modal} />
+          )}
           <footer>
             英语词汇学习工具 V1.0 <span>只和昨天的自己比较。</span>
             {loading && <span role="status">正在处理…</span>}
@@ -775,6 +812,15 @@ function App() {
           run={run}
           today={today}
           saved={(next: Row) => setBoot((old: Row) => mergeSession(old, next))}
+        />
+      )}
+      {dictationOpen && (
+        <Dictation
+          words={words}
+          close={() => setDictationOpen(false)}
+          run={run}
+          refresh={refresh}
+          Modal={Modal}
         />
       )}
     </PersonalIpaContext.Provider>
@@ -931,6 +977,7 @@ function WordTable({
                 L{n}
               </option>
             ))}
+            <option value="5">P · 短语与表达</option>
             <option value="unassigned">未分层</option>
           </select>
         </label>
@@ -1007,10 +1054,11 @@ function WordTable({
         只看 A 已到期词（逾期及低掌握度优先）
       </label>
       <p className="small muted" role="status" aria-live="polite">
-        当前显示：{visible.length} / {scopedWords.length} 词 · 本页{" "}
-        {paged.first}—{paged.last}
+        {scopeLoading
+          ? "正在读取课程范围…"
+          : `当前显示：${visible.length} / ${scopedWords.length} 词 · 本页 ${paged.first}—${paged.last}`}
       </p>
-      {!!visible.length && (
+      {!scopeLoading && !!visible.length && (
         <div className="row pagination">
           <span>
             第 {paged.page} / {paged.pages} 页
@@ -1029,7 +1077,11 @@ function WordTable({
           </button>
         </div>
       )}
-      {!words.length ? (
+      {scopeLoading ? (
+        <div className="empty is-loading" role="status">
+          <p>正在加载课程范围内的词条，请稍候…</p>
+        </div>
+      ) : !words.length ? (
         <div className="empty">还没有词条。导入后，学习记录会出现在这里。</div>
       ) : !visible.length ? (
         <div className="empty">
@@ -1075,8 +1127,9 @@ function WordTable({
                 {paged.items.map((w: Row) => (
                   <tr key={w.id}>
                     <td>
-                      <strong>
+                      <strong className="pronounce-inline">
                         <WordDisplay word={w.word} ipa={w.ipa} wordId={w.id} />
+                        <PronounceButton text={w.word} compact />
                       </strong>
                       <details className="small">
                         <summary>来源</summary>
@@ -1229,6 +1282,7 @@ const courseOptions = [
   [2, "综合中级"],
   [3, "高级与 C1 相关"],
   [4, "商务与实用专题"],
+  [5, "短语与表达"],
 ] as const;
 
 function Study({
@@ -1947,7 +2001,7 @@ function Study({
                           );
                         }}
                       />
-                      L{tier} {name}
+                      {tier === 5 ? `P ${name}` : `L${tier} ${name}`}
                     </label>
                   ))}
                 </fieldset>
@@ -2199,6 +2253,16 @@ function Question({
     [audioOK, setAudioOK] = useState(!!q.audio_ok),
     [failed, setFailed] = useState(!!q.audio_failed),
     [busy, setBusy] = useState(false);
+  const autoSpeak = useAutoSpeak();
+  const hideSpelling = useHideSpelling();
+  useAutoSpeakEffect(
+    q.word,
+    q.dimension === "A" &&
+      (autoSpeak.enabled || hideSpelling.hidden) &&
+      s.status === "active",
+    q.dimension === "A" ? `${s.id}:${q.id}:${s.status}` : undefined,
+  );
+  useReplayShortcut(q.word, q.dimension === "A" && s.status === "active");
   const submitting = useRef(false);
   const uncertainSubmission = useRef(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2378,19 +2442,59 @@ function Question({
       </div>
       {q.dimension === "A" ? (
         <>
-          {reviewIpa ? (
-            <ReviewIpaWord
-              headingClassName="word"
-              key={`${s.id}:${q.id}:${s.status}:${reviewIpa.visible}`}
+          <div className="review-controls-bar pronounce-question-bar">
+            <AutoSpeakControl {...autoSpeak} />
+            <HideSpellingControl {...hideSpelling} />
+          </div>
+          {hideSpelling.hidden ? (
+            <AudioMaskWord
               word={q.word}
-              ipa={q.ipa}
-              wordId={q.ipa_word_id}
-              visible={reviewIpa.visible}
-            />
+              resetKey={`${s.id}:${q.id}:${s.status}`}
+            >
+              {reviewIpa ? (
+                <div className="pronounce-word-row">
+                  <ReviewIpaWord
+                    headingClassName="word"
+                    key={`${s.id}:${q.id}:${s.status}:${reviewIpa.visible}`}
+                    word={q.word}
+                    ipa={q.ipa}
+                    wordId={q.ipa_word_id}
+                    visible={reviewIpa.visible}
+                  />
+                  <PronounceButton text={q.word} label="美音" />
+                </div>
+              ) : (
+                <div className="pronounce-word-row">
+                  <h2 className="word">
+                    <WordDisplay
+                      word={q.word}
+                      ipa={q.ipa}
+                      wordId={q.ipa_word_id}
+                    />
+                  </h2>
+                  <PronounceButton text={q.word} label="美音" />
+                </div>
+              )}
+            </AudioMaskWord>
+          ) : reviewIpa ? (
+            <div className="pronounce-word-row">
+              <ReviewIpaWord
+                headingClassName="word"
+                key={`${s.id}:${q.id}:${s.status}:${reviewIpa.visible}`}
+                word={q.word}
+                ipa={q.ipa}
+                wordId={q.ipa_word_id}
+                visible={reviewIpa.visible}
+              />
+              <PronounceButton text={q.word} label="美音" />
+            </div>
           ) : (
-            <h2 className="word">
-              <WordDisplay word={q.word} ipa={q.ipa} wordId={q.ipa_word_id} />
-            </h2>
+            <div className="pronounce-word-row">
+              <h2 className="word">
+                <WordDisplay word={q.word} ipa={q.ipa} wordId={q.ipa_word_id} />
+              </h2>
+              <PronounceButton text={q.word} label="美音" />
+            </div>
           )}
           <label>
             请输入一个常用中文含义
@@ -2692,7 +2796,8 @@ function Importer({ run, refresh, notify }: Row) {
         <p className="small muted">
           JSON 使用记录数组；CSV 使用
           UTF-8。answers、layers、collocations、confusables 多值字段使用 JSON
-          数组文本；CSV 需转义引号。层级使用 1 / 2 / 3。未分层不算第四层。
+          数组文本；CSV 需转义引号。基础难度层级填 1 / 2 /
+          3（对应旧三档难度，与看板中的 L1–L4 课程分类独立）。
         </p>
         <details>
           <summary>字段映射（目标字段 → 源列名）</summary>
@@ -3185,8 +3290,18 @@ function History({ run, refresh, boot }: Row) {
                   </strong>
                   <p className="small muted">
                     最近匹配记录：
-                    {group.latest.submitted_at ||
-                      group.latest.created_at} ·{" "}
+                    <time
+                      title={
+                        group.latest.submitted_at ||
+                        group.latest.created_at ||
+                        ""
+                      }
+                    >
+                      {formatHistoryTime(
+                        group.latest.submitted_at || group.latest.created_at,
+                      )}
+                    </time>{" "}
+                    ·{" "}
                     {group.latest.graded
                       ? group.latest.assessment === "self_review"
                         ? `快速复习自评·${group.latest.result === "correct" ? "会" : group.latest.result === "unknown" ? "不会" : "未选择"}`
@@ -3230,7 +3345,10 @@ function History({ run, refresh, boot }: Row) {
                             : kinds[r.kind] || r.kind}
                         </span>
                         <p className="small muted">
-                          {r.submitted_at || r.at} ·{" "}
+                          <time title={r.submitted_at || r.at || ""}>
+                            {formatHistoryTime(r.submitted_at || r.at)}
+                          </time>{" "}
+                          ·{" "}
                           {r.graded ? results[r.result] || r.result : "未批改"}{" "}
                           · 原始：
                           {results[r.original_result] ||

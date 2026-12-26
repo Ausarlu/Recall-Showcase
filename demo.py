@@ -28,7 +28,12 @@ SAMPLES = """1|key|n.|kiː|钥匙|spare key|Keep a spare key in your bag.|包里
 4|refund|n.|ˈriːfʌnd|退款|full refund|We offered a full refund for the damaged lamp.|那盏灯损坏了，我们提出全额退款。
 4|shipment|n.|ˈʃɪpmənt|一批货物；货物|track a shipment|The first shipment arrived before noon.|第一批货在中午之前送到了。
 4|supplier|n.|səˈplaɪɚ|供应商|local supplier|A local supplier makes our boxes.|我们的包装盒由当地一家供应商生产。
-4|milestone|n.|ˈmaɪlstoʊn|里程碑；阶段性目标|reach a milestone|The team reached its first milestone on Monday.|团队在周一达成了首个阶段性目标。"""
+4|milestone|n.|ˈmaɪlstoʊn|里程碑；阶段性目标|reach a milestone|The team reached its first milestone on Monday.|团队在周一达成了首个阶段性目标。
+5|figure out|phr. v.||弄清楚；想出办法|figure something out|It took ten minutes to figure out the layout bug.|花十分钟才搞明白这个布局问题。
+5|by no means|phr.||绝不；一点也不|by no means easy|Building fluency is by no means an overnight process.|练成流利度绝非一朝一夕之功。
+5|follow up|phr. v.||跟进；后续联系|follow up with a client|Always follow up after sending a product sample.|寄出样品后务必及时跟进。
+5|in the long run|phr.||从长远来看|pay off in the long run|Consistent daily review pays off in the long run.|每天坚持复习从长远来看回报巨大。
+5|on the same page|phr.||达成共识；信息对齐|get on the same page|Let us recap so everyone stays on the same page.|咱们复述一下确保大家信息对齐。"""
 
 
 def build(folder):
@@ -39,7 +44,7 @@ def build(folder):
     for line in SAMPLES.splitlines():
         tier, word, pos, ipa, meaning, phrase, en, zh = line.split('|')
         tiers[word] = int(tier)
-        cards.append(dict(word=word, pos=pos, ipa=f'/{ipa}/', meaning=meaning,
+        cards.append(dict(word=word, pos=pos, ipa=f'/{ipa}/' if ipa else '', meaning=meaning,
                           answers=meaning.split('；'), collocations=[phrase],
                           example=en, example_zh=zh, source='Recall Demo',
                           layers=[min(3, int(tier))]))
@@ -58,6 +63,12 @@ def build(folder):
                 dict(pos='v.', name='向某人借', pattern='borrow something from someone',
                      why='from 后面是把东西借给你的人。', en='I borrowed a ruler from Lee.',
                      zh='我向李借了一把尺子。')])
+        elif word == 'figure out':
+            lessons[wid] = dict(word=word, depth=2, intro='动脑筋把一团乱麻理顺、想明白或算出答案。',
+                                tip='可拆结构：figure it out（代词必须放中间）。', items=[
+                dict(pos='phr. v.', name='想出解决办法', pattern='figure out how to + 动词',
+                     why='比 solve 更自然口语，日常与职场高频。', en='We need to figure out how to simplify onboarding.',
+                     zh='我们需要想办法简化新手引导流程。')])
     catalog = validate_catalog(dict(schema=1, entries=entries, batches={}), words)
     with store.tx():
         store.db.execute('INSERT INTO metadata VALUES (?, ?)', (CATALOG_KEY, canonical(catalog)))

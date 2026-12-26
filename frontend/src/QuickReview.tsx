@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { ReviewIpaControl, ReviewIpaWord, ReviewIpaInline } from "./ReviewIpa";
+import {
+  AudioMaskWord,
+  AutoSpeakControl,
+  HideSpellingControl,
+  PronounceButton,
+  useAutoSpeak,
+  useAutoSpeakEffect,
+  useHideSpelling,
+  useReplayShortcut,
+} from "./Pronounce";
 import { AssociationButton } from "./ActiveLearning";
 import { CardViewer } from "./LearningCard";
 type Row = Record<string, any>;
@@ -39,29 +49,77 @@ export function QuickReview({
     know = useRef<HTMLButtonElement>(null);
   const current = s.questions.find((q: Row) => q.id === s.cursor);
   const ended = s.status === "ended";
+  const autoSpeak = useAutoSpeak();
+  const hideSpelling = useHideSpelling();
+  useAutoSpeakEffect(
+    current?.word,
+    (autoSpeak.enabled || hideSpelling.hidden) &&
+      !ended &&
+      s.status === "active" &&
+      !card,
+    current ? `${s.id}:${current.id}:${s.status}` : undefined,
+  );
+  useReplayShortcut(current?.word, !ended && s.status === "active" && !card);
   useEffect(() => {
     setFilter("all");
     setError("");
     setPending(null);
   }, [s.id]);
   useEffect(() => {
-    if (current && !busy && !pending && s.status === "active")
+    if (current && !busy && !pending && !card && s.status === "active")
       know.current?.focus();
-  }, [current?.id, busy, pending, s.status]);
+  }, [current?.id, busy, pending, card, s.status, reviewIpa.visible]);
   useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (
+        e.key !== "Enter" ||
+        e.shiftKey ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.isComposing ||
+        e.repeat ||
+        keyHeld.current
+      )
+        return;
+      if (
+        !current ||
+        busy ||
+        pending ||
+        card ||
+        s.status !== "active" ||
+        lock.current
+      )
+        return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target !== know.current &&
+        target.closest(
+          "button, a, input, textarea, select, summary, [contenteditable='true']",
+        )
+      )
+        return;
+      e.preventDefault();
+      keyHeld.current = true;
+      choose("know");
+    };
     const up = (e: KeyboardEvent) => {
       if (e.key === "Enter") keyHeld.current = false;
     };
     const blur = () => {
       keyHeld.current = false;
     };
+    window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);
     return () => {
+      window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
     };
-  }, []);
+  }, [current?.id, busy, pending, card, s.status]);
   async function act(task: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
@@ -144,16 +202,41 @@ export function QuickReview({
             {s.questions.filter((q: Row) => q.status === "submitted").length} /{" "}
             {s.target} 已选择
           </p>
-          <ReviewIpaControl {...reviewIpa} />
-          {current && (
-            <ReviewIpaWord
-              key={`${s.id}:${current.id}:${s.status}:${reviewIpa.visible}`}
-              word={current.word}
-              ipa={current.ipa}
-              wordId={current.ipa_word_id}
-              visible={reviewIpa.visible}
-            />
-          )}
+          <div className="review-controls-bar">
+            <ReviewIpaControl {...reviewIpa} />
+            <AutoSpeakControl {...autoSpeak} />
+            <HideSpellingControl {...hideSpelling} />
+          </div>
+          {current &&
+            (hideSpelling.hidden ? (
+              <AudioMaskWord
+                word={current.word}
+                mode="self_review"
+                resetKey={`${s.id}:${current.id}:${s.status}`}
+              >
+                <div className="pronounce-word-row">
+                  <ReviewIpaWord
+                    key={`${s.id}:${current.id}:${s.status}:${reviewIpa.visible}`}
+                    word={current.word}
+                    ipa={current.ipa}
+                    wordId={current.ipa_word_id}
+                    visible={reviewIpa.visible}
+                  />
+                  <PronounceButton text={current.word} label="美音 · R" />
+                </div>
+              </AudioMaskWord>
+            ) : (
+              <div className="pronounce-word-row">
+                <ReviewIpaWord
+                  key={`${s.id}:${current.id}:${s.status}:${reviewIpa.visible}`}
+                  word={current.word}
+                  ipa={current.ipa}
+                  wordId={current.ipa_word_id}
+                  visible={reviewIpa.visible}
+                />
+                <PronounceButton text={current.word} label="美音 · R" />
+              </div>
+            ))}
           <p className="muted">
             在心里回忆中文含义，释义统一在本轮结束后回顾。
           </p>
@@ -228,7 +311,11 @@ export function QuickReview({
             >
               {s.status === "paused" ? "继续本组" : "暂停本组"}
             </button>
-            <button disabled={busy || !!pending} onClick={() => control("end")}>
+            <button
+              className="btn-caution"
+              disabled={busy || !!pending}
+              onClick={() => control("end")}
+            >
               结束本组并回顾
             </button>
           </div>
@@ -291,13 +378,16 @@ export function QuickReview({
               <article className="quick-review-result" key={q.id}>
                 <div className="title-row">
                   <h3>
-                    <ReviewIpaInline
-                      key={`${s.id}:${q.id}:${reviewIpa.visible}:${reviewIpa.revision}`}
-                      word={q.word}
-                      ipa={q.ipa}
-                      wordId={q.word_id}
-                      visible={reviewIpa.visible}
-                    />
+                    <span className="pronounce-inline">
+                      <ReviewIpaInline
+                        key={`${s.id}:${q.id}:${reviewIpa.visible}:${reviewIpa.revision}`}
+                        word={q.word}
+                        ipa={q.ipa}
+                        wordId={q.word_id}
+                        visible={reviewIpa.visible}
+                      />
+                      <PronounceButton text={q.word} compact />
+                    </span>
                   </h3>
                   <span className="tag">
                     {q.result === "correct"

@@ -1,5 +1,12 @@
 type Row = Record<string, any>;
 
+export function formatHistoryTime(value?: string | null): string {
+  if (!value) return "—";
+  const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(value.trim());
+  if (match) return `${match[1]} ${match[2]}`;
+  return value;
+}
+
 export function historyDay(row: Row, timezone: string): string {
   if (row.day) return row.day;
   const value = row.submitted_at || row.at || row.created_at;

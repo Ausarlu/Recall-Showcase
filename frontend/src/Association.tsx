@@ -4,6 +4,7 @@ import { filterWords } from "./wordFilters";
 import { CardViewer } from "./LearningCard";
 import { ManualWord } from "./ManualWord";
 import { WordDisplay } from "./WordDisplay";
+import { PronounceButton } from "./Pronounce";
 
 type Row = Record<string, any>;
 const key = "v1.association.receipt";
@@ -284,12 +285,13 @@ export function Association({
           </>
         ) : (
           <>
-            <div className="assoc-prompt">
+            <div className="assoc-prompt pronounce-inline">
               <WordDisplay
                 word={selected.word}
                 ipa={selected.ipa}
                 wordId={selected.id}
               />
+              <PronounceButton text={selected.word} label="美音" />
             </div>
             {result ? (
               <div className="assoc-result">

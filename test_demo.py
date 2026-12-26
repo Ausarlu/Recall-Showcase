@@ -9,8 +9,16 @@ def test_showcase(tmp_path, monkeypatch):
     store = app.state.store
     with TestClient(app) as client:
         boot = client.get('/api/bootstrap?compact=true').json()
-        assert len(boot['words']) == 20 and not boot['sessions']
-        assert [r['total'] for r in client.get('/api/dashboard').json()['tiers']] == [5] * 4
+        assert len(boot['words']) == 25 and not boot['sessions']
+        dash = client.get('/api/dashboard').json()
+        assert [r['total'] for r in dash['tiers']] == [5] * 4
+        assert dash['phrases']['total'] == 5
+        reading = client.post('/api/reading/analyze', json={
+            'text': 'By no means should we delay the shipment; let us figure out the issue.'
+        }).json()
+        assert {p['word'] for p in reading['phrases']} == {'by no means', 'figure out'}
+        pl = client.get('/api/listening/playlist?scope=phrases&limit=5').json()
+        assert len(pl['items']) == 5
         words = {w['id']: w for w in store.all('word')}
         wid = next(k for k, w in words.items() if w['word'] == 'borrow')
         url = '/api/words/' + wid + '/lesson'

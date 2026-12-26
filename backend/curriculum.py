@@ -49,7 +49,7 @@ def validate_catalog(catalog, words):
         if (not isinstance(row, dict) or wid not in words or not HEADWORD.fullmatch(row['word'])
                 or not HEADWORD.fullmatch(row['lemma'])
                 or row['lemma_id'] != lemma_id(row['lemma'])
-                or type(row['tier']) is not int or row['tier'] not in range(1, 5)
+                or type(row['tier']) is not int or row['tier'] not in range(1, 6)
                 or row['status'] not in {REVIEWED, 'rule_supported', 'pending_review'}
                 or not isinstance(row['source'], str) or not row['source'].strip()
                 or not isinstance(row['version'], str) or not row['version'].strip()

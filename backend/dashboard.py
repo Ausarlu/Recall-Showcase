@@ -30,7 +30,7 @@ class Dashboard:
                 states = store.states(questions=questions)
                 marked = {row['word_id'] for row in active_marks(store.all('mastery_mark'))}
                 tiers = {n: empty_counts() for n in range(1, 5)}
-                total, unassigned = empty_counts(), empty_counts()
+                total, unassigned, phrases = empty_counts(), empty_counts(), empty_counts()
                 excluded = 0
                 seen = set()
                 for wid in words:
@@ -39,12 +39,18 @@ class Dashboard:
                         excluded += 1
                         continue
                     if entry:
-                        if entry['lemma_id'] in seen or entry['tier'] not in tiers:
+                        if entry['lemma_id'] in seen or (entry['tier'] not in tiers and entry['tier'] != 5):
                             raise ValueError('课程主词元或层级存在冲突，请先核查课程目录')
                         seen.add(entry['lemma_id'])
                     level = states.get(wid + ':A', {}).get('level') or 0
                     if level not in range(5):
                         raise ValueError('A 掌握度状态无效')
+                    if entry and entry['tier'] == 5:
+                        phrases['total'] += 1
+                        phrases['levels'][level] += 1
+                        if level == 4 and wid in marked:
+                            phrases['manual_stable'] += 1
+                        continue
                     group = tiers[entry['tier']] if entry else unassigned
                     for counts in (group, total):
                         counts['total'] += 1
@@ -59,7 +65,7 @@ class Dashboard:
                 details = {'words': words, 'entries': entries, 'states': states, 'rows': rows,
                            'allowed': (graded | marked) - blocked, 'day': day}
                 value = {'today': today, 'total': total, 'tiers': [{'tier': n, **counts} for n, counts in tiers.items()],
-                         'unassigned': unassigned, 'excluded_cards': excluded}
+                         'phrases': phrases, 'unassigned': unassigned, 'excluded_cards': excluded}
             finally:
                 store.db.execute('ROLLBACK')
             self.value, self.revision, self.details = value, revision, details
@@ -68,13 +74,15 @@ class Dashboard:
     def members(self, tier='all', primary=True):
         with self.store.lock:
             self.read()
-            if tier not in {'all', 'unassigned', '1', '2', '3', '4'}:
+            if tier not in {'all', 'unassigned', '1', '2', '3', '4', '5'}:
                 raise ValueError('无效的课程等级')
             entries = self.details['entries']
             ids = []
             for wid in self.details['words']:
                 entry = entries.get(wid)
                 if primary and entry and entry['relation'] != 'primary':
+                    continue
+                if tier == 'all' and primary and entry and entry['tier'] == 5:
                     continue
                 if tier == 'unassigned' and entry:
                     continue

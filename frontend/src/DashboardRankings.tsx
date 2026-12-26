@@ -22,12 +22,13 @@ export function DashboardRankings({
     [period, setPeriod] = useState("all"),
     [limit, setLimit] = useState(10);
   const [data, setData] = useState<Row | null>(null),
+    [loading, setLoading] = useState(true),
     [error, setError] = useState("");
   const [retry, setRetry] = useState(0),
     [card, setCard] = useState<Row | null>(null);
   useEffect(() => {
     let cancelled = false;
-    setData(null);
+    setLoading(true);
     setError("");
     api(
       `/dashboard/rankings?metric=${metric}&scope=${scope}&period=${period}&limit=${limit}`,
@@ -37,6 +38,9 @@ export function DashboardRankings({
       })
       .catch((e) => {
         if (!cancelled) setError(e.message || "榜单读取失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -106,10 +110,11 @@ export function DashboardRankings({
       ) : !data ? (
         <p role="status">正在读取榜单…</p>
       ) : (
-        <>
-          <p className="small muted">
-            符合条件 {data.matched} 词，显示 {data.items.length}{" "}
-            词。次数、总学习次数和最近学习日期均按所选时间范围统计。
+        <div className={loading ? "is-loading" : undefined}>
+          <p className="small muted" role={loading ? "status" : undefined}>
+            {loading
+              ? "正在更新榜单…"
+              : `符合条件 ${data.matched} 词，显示 ${data.items.length} 词。次数、总学习次数和最近学习日期均按所选时间范围统计。`}
           </p>
           {!data.items.length ? (
             <div className="empty">
@@ -175,7 +180,7 @@ export function DashboardRankings({
               </table>
             </div>
           )}
-        </>
+        </div>
       )}
       <p className="muted small">
         学习次数按已提交并批改的 A

@@ -66,10 +66,15 @@ function matchRank(word: Word, query: string, meaningTerms: string[]): number {
       : Infinity;
   }
   const spelling = normalize(word.word);
-  if (spelling === query) return 0;
-  if (word.variant_forms?.some((form) => normalize(form) === query)) return 0;
-  if (spelling.startsWith(query)) return 1;
-  if (spelling.includes(query)) return 2;
+  const variants = word.variant_forms?.map(normalize) ?? [];
+  if (spelling === query || variants.includes(query)) return 0;
+  if (
+    spelling.startsWith(query) ||
+    variants.some((form) => form.startsWith(query))
+  )
+    return 1;
+  if (spelling.includes(query) || variants.some((form) => form.includes(query)))
+    return 2;
   const limit = query.length >= 8 ? 2 : 1;
   if (
     query.length < 4 ||

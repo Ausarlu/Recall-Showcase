@@ -2,7 +2,7 @@
 import unicodedata
 from .rules import normalize_answer
 
-POSITIONS = {'', 'n.', 'v.', 'adj.', 'adv.', 'pron.', 'prep.', 'conj.', 'det.', 'interj.', '其他'}
+POSITIONS = {'', 'n.', 'v.', 'adj.', 'adv.', 'phr. v.', 'phr.', 'pron.', 'prep.', 'conj.', 'det.', 'interj.', '其他'}
 
 
 def clean_text(value, limit):

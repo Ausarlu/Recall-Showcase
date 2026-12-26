@@ -15,6 +15,7 @@ type Summary = {
   };
   total: Counts;
   tiers: (Counts & { tier: number })[];
+  phrases?: Counts;
   unassigned: Counts;
   excluded_cards: number;
 };
@@ -55,7 +56,7 @@ function Progress({
               <button
                 type="button"
                 onClick={() => onSelect(tier, n)}
-                aria-label={`查看${tier === "all" ? "全库" : tier === "unassigned" ? "未分层" : "L" + tier}${names[n]} ${counts.levels[n]} 个词元`}
+                aria-label={`查看${tier === "all" ? "全库" : tier === "unassigned" ? "未分层" : tier === "5" ? "短语与表达" : "L" + tier}${names[n]} ${counts.levels[n]} 个词元`}
                 key={n}
                 className={`dashboard-level-${n}`}
                 style={{ width: `${(counts.levels[n] / counts.total) * 100}%` }}
@@ -69,7 +70,7 @@ function Progress({
           <button
             key={n}
             onClick={() => onSelect(tier, n)}
-            aria-label={`筛选${tier === "all" ? "全库" : tier === "unassigned" ? "未分层" : "L" + tier}${names[n]}`}
+            aria-label={`筛选${tier === "all" ? "全库" : tier === "unassigned" ? "未分层" : tier === "5" ? "短语与表达" : "L" + tier}${names[n]}`}
           >
             <i className={`dashboard-level-${n}`} />
             {names[n]} <strong>{number(counts.levels[n])}</strong>
@@ -92,6 +93,32 @@ export function Dashboard({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
+  const [promptMsg, setPromptMsg] = useState("");
+  async function copyWritingPrompt() {
+    setPromptMsg("");
+    try {
+      const [recent, phrases] = await Promise.all([
+        api("/listening/playlist?scope=recent&limit=4"),
+        api("/listening/playlist?scope=phrases&limit=2"),
+      ]);
+      const picked = [
+        ...(recent.items || []).slice(0, 3),
+        ...(phrases.items || []).slice(0, 2),
+      ].map((x: Record<string, any>) => `${x.word}（${x.meaning}）`);
+      if (!picked.length) {
+        setPromptMsg("暂无近期学习词可抽取。");
+        return;
+      }
+      const prompt = `我正在准备剑桥 C1 Advanced (CAE) 与日常/外贸商务沟通。请用下面这 ${picked.length} 个我近期学过的词和短语，给我出 1 道 80–120 词的实用微写作题目（如外贸客户邮件或职场观点回复），并在我写完后按 CAE 维度帮我逐句润色：\n\n${picked.map((w, i) => `${i + 1}. ${w}`).join("\n")}`;
+      await navigator.clipboard.writeText(prompt);
+      setPromptMsg(
+        `已复制 ${picked.length} 个近期词的写作 Prompt，直接粘贴给在线 Gemini 即可练笔！`,
+      );
+      setTimeout(() => setPromptMsg(""), 4500);
+    } catch {
+      setPromptMsg("生成或复制写作 Prompt 失败，请稍后重试。");
+    }
+  }
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -138,10 +165,25 @@ export function Dashboard({
           <h1>数据看板</h1>
           <p className="muted">看看已经积累了多少，再稳稳向前。</p>
         </div>
-        <button disabled={loading} onClick={() => setReload((n) => n + 1)}>
-          {loading ? "读取统计…" : "刷新统计"}
-        </button>
+        <div className="row wrap">
+          <button
+            type="button"
+            className="study-button"
+            onClick={() => void copyWritingPrompt()}
+            title="抽取近期刚学的词与短语，一键拼好 CAE/商务微写作 Prompt 粘给在线 Gemini"
+          >
+            📋 抽词练写 Prompt
+          </button>
+          <button disabled={loading} onClick={() => setReload((n) => n + 1)}>
+            {loading ? "读取统计…" : "刷新统计"}
+          </button>
+        </div>
       </div>
+      {promptMsg && (
+        <p className="notice small" role="status">
+          {promptMsg}
+        </p>
+      )}
       {error && (
         <div role="alert">
           <p>{error}</p>
@@ -232,6 +274,35 @@ export function Dashboard({
               </div>
             )}
           </section>
+          {data.phrases && data.phrases.total > 0 && (
+            <section className="panel dashboard-courses">
+              <h2>短语与表达进度（P 轨）</h2>
+              <p className="muted">
+                独立于万词主词元统计，覆盖高频短语动词、CAE 话语表达与强搭配。
+              </p>
+              <article className="dashboard-course">
+                <div className="dashboard-course-title">
+                  <h3>
+                    <span>P</span> 高频短语与表达
+                  </h3>
+                  <div>
+                    <strong>
+                      {percent(data.phrases.levels[4], data.phrases.total)}
+                    </strong>
+                    <span>
+                      {number(data.phrases.levels[4])} /{" "}
+                      {number(data.phrases.total)} 稳定掌握
+                    </span>
+                  </div>
+                </div>
+                <Progress counts={data.phrases} tier="5" onSelect={onSelect} />
+                <p className="muted small">
+                  稳定掌握中含 {number(data.phrases.manual_stable)}{" "}
+                  个手动标记项。
+                </p>
+              </article>
+            </section>
+          )}
           <DashboardRankings
             revision={revision}
             reload={reload}

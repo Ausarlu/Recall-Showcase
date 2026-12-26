@@ -36,38 +36,46 @@ export function ReviewIpaControl({
   setVisibility: (next: boolean) => void;
   settlement?: boolean;
 }) {
+  if (!settlement) {
+    return (
+      <div className="review-ipa-compact">
+        <button
+          type="button"
+          className={`pill-toggle review-ipa-toggle${visible ? " is-on" : ""}`}
+          onClick={toggle}
+          aria-pressed={visible}
+          title="记住这个浏览器的复习音标偏好；主动学习不受影响"
+        >
+          音标：{visible ? "显示" : "隐藏"}
+        </button>
+        {!saved && (
+          <span className="small warning" role="status">
+            偏好未保存
+          </span>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="review-ipa-settings">
       <div className="review-ipa-toolbar">
         <span className="small muted">
           复习音标 · {visible ? "整组显示" : "整组隐藏"}
         </span>
-        {settlement ? (
-          <>
-            <button
-              type="button"
-              className="study-button review-ipa-toggle"
-              onClick={() => setVisibility(true)}
-            >
-              全组显示音标
-            </button>
-            <button
-              type="button"
-              className="study-button review-ipa-toggle"
-              onClick={() => setVisibility(false)}
-            >
-              全组隐藏音标
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="study-button review-ipa-toggle"
-            onClick={toggle}
-          >
-            {visible ? "隐藏音标" : "显示音标"}
-          </button>
-        )}
+        <button
+          type="button"
+          className="study-button review-ipa-toggle"
+          onClick={() => setVisibility(true)}
+        >
+          全组显示音标
+        </button>
+        <button
+          type="button"
+          className="study-button review-ipa-toggle"
+          onClick={() => setVisibility(false)}
+        >
+          全组隐藏音标
+        </button>
       </div>
       <details className="ipa-help">
         <summary>偏好说明</summary>记住这个浏览器的复习偏好；主动学习不受影响。

@@ -6,6 +6,8 @@ const positions = [
   "v.",
   "adj.",
   "adv.",
+  "phr. v.",
+  "phr.",
   "pron.",
   "prep.",
   "conj.",

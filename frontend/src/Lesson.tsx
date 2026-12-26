@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { api } from "./api";
+import { PronounceButton } from "./Pronounce";
 import "./lesson.css";
 type Item = {
   pos: string;
@@ -62,6 +63,9 @@ export function Lesson({
       )}
       {data && (
         <div className="lesson-body">
+          {!data.intro && !data.items?.length && !data.tip && (
+            <p className="small muted">暂无更多详解提示。</p>
+          )}
           {data.intro && <p>{data.intro}</p>}
           {depth > 1 && (
             <label>
@@ -87,7 +91,10 @@ export function Lesson({
                       <small>例句见上方词卡</small>
                     ) : (
                       <>
-                        <blockquote lang="en">{x.en}</blockquote>
+                        <div className="pronounce-sentence-row">
+                          <blockquote lang="en">{x.en}</blockquote>
+                          <PronounceButton text={x.en} kind="sentence" />
+                        </div>
                         {!hide && <p className="muted">{x.zh}</p>}
                       </>
                     )}
